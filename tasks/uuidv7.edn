@@ -1,0 +1,125 @@
+;; Phase 3 edit tasks on uuidv7.cljc (src/com/github/franks42/uuidv7/core.cljc).
+;; :check {:requires [...] :asserts [form ...] :tests [test-ns ...]}: every assert must be true and
+;; the listed test namespaces must pass. `throws-data` is defined by the harness: (throws-data f)
+;; -> ex-data of what f throws, or nil. :ref-edits turn the original form into a reference solution
+;; (used by `bb scripts/run.clj verify` only, never shown to the model).
+[{:id :uuid-01 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var to-hex
+  :kind #{:small}
+  :instruction "Throw (ex-info \"negative\" {:type ::negative :n n}) when n is negative, before formatting."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(= "00ff" ((var u/to-hex) 255 4))
+                    (= "abc" ((var u/to-hex) 2748 2))
+                    (= {:type :com.github.franks42.uuidv7.core/negative :n -1}
+                       (throws-data (fn [] ((var u/to-hex) -1 4))))]
+          :tests [uuidv7.core-test]}
+  :ref-edits [["  (let [s " "  (when (neg? n)\n    (throw (ex-info \"negative\" {:type ::negative :n n})))\n  (let [s "]]}
+
+ {:id :uuid-02 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var uuidv7?
+  :kind #{:small}
+  :instruction "Also accept strings that start with the lowercase prefix \"urn:uuid:\" followed by the canonical form. Any other prefix still returns false."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(true? (u/uuidv7? "urn:uuid:0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"))
+                    (true? (u/uuidv7? "0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"))
+                    (false? (u/uuidv7? "URN:UUID:0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"))
+                    (false? (u/uuidv7? "urn:uuid:0195a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b"))
+                    (false? (u/uuidv7? "x:0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"))
+                    (false? (u/uuidv7? nil))]}
+  :ref-edits [["(re-matches uuidv7-re (str uuid))"
+               "(let [s (str uuid)\n                       s (if (.startsWith s \"urn:uuid:\") (subs s 9) s)]\n                   (re-matches uuidv7-re s))"]]}
+
+ {:id :uuid-03 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var extract-ts
+  :kind #{:small}
+  :instruction "Return nil instead of throwing when uuid is not a UUIDv7."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(nil? (u/extract-ts "nope"))
+                    (nil? (u/extract-ts nil))
+                    (= 1742174602196 (u/extract-ts "0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"))]}
+  :ref-edits [["  (check-uuidv7 \"extract-ts\" uuid)\n  (let [s (str uuid)]\n    (parse-hex (str (subs s 0 8) (subs s 9 13)))))"
+               "  (when (uuidv7? uuid)\n    (let [s (str uuid)]\n      (parse-hex (str (subs s 0 8) (subs s 9 13))))))"]]}
+
+ {:id :uuid-04 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var next-state
+  :kind #{:deep-nesting :long-form}
+  :instruction "When now is more than 10000 ms behind the state's ts, throw (ex-info \"clock rollback\" {:type ::clock-rollback :ts ts :now now}) instead of incrementing. Smaller rollbacks keep the current behavior."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(= {:ts 20000 :rand-a 0 :rand-b-hi 0 :rand-b-lo 1}
+                       ((var u/next-state) {:ts 20000 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0} 15000 (byte-array 14)))
+                    (= {:ts 20000 :rand-a 0 :rand-b-hi 0 :rand-b-lo 1}
+                       ((var u/next-state) {:ts 20000 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0} 10000 (byte-array 14)))
+                    (= {:ts 30000 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0}
+                       ((var u/next-state) {:ts 20000 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0} 30000 (byte-array 14)))
+                    (= {:type :com.github.franks42.uuidv7.core/clock-rollback :ts 20000 :now 5000}
+                       (select-keys (throws-data (fn [] ((var u/next-state) {:ts 20000 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0} 5000 (byte-array 14))))
+                                    [:type :ts :now]))]
+          :tests [uuidv7.core-test]}
+  :ref-edits [["  (if (> now ts)\n"
+               "  (when (> (- ts now) 10000)\n    (throw (ex-info \"clock rollback\" {:type ::clock-rollback :ts ts :now now})))\n  (if (> now ts)\n"]]}
+
+ {:id :uuid-05 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var random-bytes
+  :kind #{:deep-nesting}
+  :instruction "Validate n before the reader conditional, on every platform: throw (ex-info \"bad byte count\" {:type ::bad-count :n n}) unless n is a non-negative integer (int?)."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(= 5 (alength (u/random-bytes 5)))
+                    (= 0 (alength (u/random-bytes 0)))
+                    (= {:type :com.github.franks42.uuidv7.core/bad-count :n -1} (throws-data (fn [] (u/random-bytes -1))))
+                    (= :com.github.franks42.uuidv7.core/bad-count (:type (throws-data (fn [] (u/random-bytes 2.5)))))
+                    (= :com.github.franks42.uuidv7.core/bad-count (:type (throws-data (fn [] (u/random-bytes "3")))))]
+          :tests [uuidv7.core-test]}
+  :ref-edits [["  [n]\n  #?(:clj  (let [bs"
+               "  [n]\n  (when-not (and (int? n) (not (neg? n)))\n    (throw (ex-info \"bad byte count\" {:type ::bad-count :n n})))\n  #?(:clj  (let [bs"]]}
+
+ {:id :uuid-06 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var state->uuid
+  :kind #{:long-form :deep-nesting}
+  :instruction "Support an optional :version key in the state map (an integer 0-15, default 7) and use it instead of the hard-coded version nibble 7 in both platform branches."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(= "00000000-0001-7000-8000-000000000000" (str ((var u/state->uuid) {:ts 1 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0})))
+                    (= "00000000-0001-4000-8000-000000000000" (str ((var u/state->uuid) {:ts 1 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0 :version 4})))
+                    (= "00000000-0001-4abc-8000-000000000005" (str ((var u/state->uuid) {:ts 1 :rand-a 2748 :rand-b-hi 0 :rand-b-lo 5 :version 4})))]
+          :tests [uuidv7.core-test]}
+  :ref-edits [["[{:keys [ts rand-a rand-b-hi rand-b-lo]}]" "[{:keys [ts rand-a rand-b-hi rand-b-lo version] :or {version 7}}]"]
+              ["(bit-or 0x7000 (long rand-a))" "(bit-or (bit-shift-left (long version) 12) (long rand-a))"]
+              ["(to-hex (+ 0x7000 rand-a) 4)" "(to-hex (+ (* version 4096) rand-a) 4)"]]}
+
+ {:id :uuid-07 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var next-state
+  :kind #{:long-form}
+  :instruction "Add a 4-argument arity with an extra parameter max-inc. With it, the same-millisecond increment is (inc (mod (bytes->uint rnd 10 4) max-inc)) instead of (increment rnd). The 3-argument arity keeps the current behavior."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(= {:ts 5 :rand-a 0 :rand-b-hi 0 :rand-b-lo 2}
+                       ((var u/next-state) {:ts 5 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0} 5 (byte-array (map byte [0 0 0 0 0 0 0 0 0 0 0 0 0 9])) 4))
+                    (= {:ts 5 :rand-a 0 :rand-b-hi 0 :rand-b-lo 10}
+                       ((var u/next-state) {:ts 5 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0} 5 (byte-array (map byte [0 0 0 0 0 0 0 0 0 0 0 0 0 9]))))
+                    (= {:ts 6 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0}
+                       ((var u/next-state) {:ts 5 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0} 6 (byte-array 14) 4))]
+          :tests [uuidv7.core-test]}
+  :ref-edits [["  [{:keys [ts rand-a rand-b-hi rand-b-lo]} now rnd]\n"
+               "  ([state now rnd] (next-state state now rnd nil))\n  ([{:keys [ts rand-a rand-b-hi rand-b-lo]} now rnd max-inc]\n"]
+              ["(let [inc-val  (increment rnd)" "(let [inc-val  (if max-inc (inc (mod (bytes->uint rnd 10 4) max-inc)) (increment rnd))"]
+              ["{:ts ts :rand-a new-a :rand-b-hi new-hi :rand-b-lo new-lo}))))" "{:ts ts :rand-a new-a :rand-b-hi new-hi :rand-b-lo new-lo})))))"]]}
+
+ {:id :uuid-08 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var make-generator
+  :kind #{:small}
+  :instruction "Accept an optional initial state map: a 1-argument arity [init] uses init as the generator's starting state. The 0-argument arity keeps the current default state."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(= 99999999999999 (u/extract-ts ((u/make-generator {:ts 99999999999999 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0}))))
+                    (u/uuidv7? ((u/make-generator)))]
+          :tests [uuidv7.core-test]}
+  :ref-edits [["  []\n  (let [gen-state (atom {:ts 0 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0})]\n    (fn [] (advance! gen-state))))"
+               "  ([] (make-generator {:ts 0 :rand-a 0 :rand-b-hi 0 :rand-b-lo 0}))\n  ([init]\n   (let [gen-state (atom init)]\n     (fn [] (advance! gen-state)))))"]]}
+
+ {:id :uuid-09 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var extract-key
+  :kind #{:small}
+  :instruction "Return a map {:ts ts :counter [rand-a rand-b-hi rand-b-lo]} instead of the four-element vector. Update the docstring."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(let [s "0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"]
+                      (= {:ts (u/extract-ts s) :counter (u/extract-counter s)} (u/extract-key s)))
+                    (some? (throws-data (fn [] (u/extract-key "x"))))]}
+  :ref-edits [["(into [(extract-ts uuid)] (extract-counter uuid))" "{:ts (extract-ts uuid) :counter (extract-counter uuid)}"]]}
+
+ {:id :uuid-10 :repo "uuidv7.cljc" :file "src/com/github/franks42/uuidv7/core.cljc" :var check-uuidv7
+  :kind #{:small}
+  :instruction "Include the function name as :fn fname in the ex-data map."
+  :check {:requires [[com.github.franks42.uuidv7.core :as u]]
+          :asserts [(= {:type :com.github.franks42.uuidv7.core/not-uuidv7 :value "x" :fn "extract-ts"}
+                       (throws-data (fn [] (u/extract-ts "x"))))
+                    (= "extract-inst" (:fn (throws-data (fn [] (u/extract-inst 42)))))]
+          :tests [uuidv7.core-test]}
+  :ref-edits [["{:type ::not-uuidv7 :value uuid}" "{:type ::not-uuidv7 :value uuid :fn fname}"]]}]

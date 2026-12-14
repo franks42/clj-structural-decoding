@@ -1,0 +1,245 @@
+;; Phase 3 edit tasks on canonical-edn (src/cedn/*.cljc). Format: see tasks/uuidv7.edn.
+[{:id :cedn-01 :repo "canonical-edn" :file "src/cedn/order.cljc" :var type-priority
+  :kind #{:small}
+  :instruction "Swap the priorities of nil and booleans: booleans get 0 and nil gets 1. Update the docstring to match."
+  :check {:requires [[cedn.order :as order]]
+          :asserts [(= 1 (order/type-priority nil))
+                    (= 0 (order/type-priority true))
+                    (= 0 (order/type-priority false))
+                    (= 2 (order/type-priority 1))
+                    (= 10 (order/type-priority (java.util.UUID/randomUUID)))]}
+  :ref-edits [["nil=0, boolean=1" "boolean=0, nil=1"]
+              ["(nil? value)     0\n    (boolean? value) 1" "(nil? value)     1\n    (boolean? value) 0"]]}
+
+ {:id :cedn-02 :repo "canonical-edn" :file "src/cedn/order.cljc" :var compare-strings
+  :kind #{:long-form :deep-nesting}
+  :instruction "Treat nil as the empty string for either argument, on every platform: nil compares equal to \"\" and before any non-empty string."
+  :check {:requires [[cedn.order :as order]]
+          :asserts [(zero? ((var order/compare-strings) nil ""))
+                    (neg? ((var order/compare-strings) nil "a"))
+                    (pos? ((var order/compare-strings) "b" nil))
+                    (neg? ((var order/compare-strings) "a" "b"))
+                    (pos? ((var order/compare-strings) "\uD83D\uDE00" "\uFFFF"))]
+          :tests [cedn.order-test]}
+  :ref-edits [["  [^String a ^String b]\n  #?(:bb" "  [a b]\n  (let [^String a (or a \"\")\n        ^String b (or b \"\")]\n  #?(:bb"]
+              ["           (compare alen blen))))))" "           (compare alen blen)))))))"]]}
+
+ {:id :cedn-03 :repo "canonical-edn" :file "src/cedn/order.cljc" :var compare-bytes
+  :kind #{:deep-nesting}
+  :instruction "Compare by length first (the shorter array ranks first); compare unsigned bytes lexicographically only when both arrays have the same length."
+  :check {:requires [[cedn.order :as order]]
+          :asserts [(pos? ((var order/compare-bytes) (byte-array [1 2 3]) (byte-array [2])))
+                    (neg? ((var order/compare-bytes) (byte-array [1]) (byte-array [2])))
+                    (pos? ((var order/compare-bytes) (byte-array [-1]) (byte-array [1])))
+                    (zero? ((var order/compare-bytes) (byte-array [1 2]) (byte-array [1 2])))]}
+  :ref-edits [["        limit (min alen blen)]\n    (loop [i 0]" "        limit (min alen blen)]\n    (if (not= alen blen)\n      (compare alen blen)\n    (loop [i 0]"]
+              ["        (compare alen blen)))))" "        (compare alen blen))))))"]]}
+
+ {:id :cedn-04 :repo "canonical-edn" :file "src/cedn/order.cljc" :var compare-numbers
+  :kind #{:deep-nesting}
+  :instruction "When two numbers have the same mathematical value, rank the double before the integer (reverse the current tie-break). Update the docstring and comment."
+  :check {:requires [[cedn.order :as order]]
+          :asserts [(pos? ((var order/compare-numbers) 1 1.0))
+                    (neg? ((var order/compare-numbers) 1.0 1))
+                    (neg? ((var order/compare-numbers) 1 2))
+                    (zero? ((var order/compare-numbers) 2 2))
+                    (pos? ((var order/compare-numbers) 3.5 3))]}
+  :ref-edits [["        (and a-int? (not b-int?)) -1\n        (and (not a-int?) b-int?)  1"
+               "        (and a-int? (not b-int?))  1\n        (and (not a-int?) b-int?) -1"]]}
+
+ {:id :cedn-05 :repo "canonical-edn" :file "src/cedn/order.cljc" :var compare-sets
+  :kind #{:small}
+  :instruction "Drop the cardinality comparison: compare sets only by their rank-sorted elements, pairwise (compare-sequential already ranks a shorter prefix first). Update the docstring."
+  :check {:requires [[cedn.order :as order]]
+          :asserts [(neg? ((var order/compare-sets) #{1 2 3} #{2}))
+                    (pos? ((var order/compare-sets) #{2} #{1 2 3}))
+                    (neg? ((var order/compare-sets) #{1} #{1 2}))
+                    (zero? ((var order/compare-sets) #{1 2} #{2 1}))]}
+  :ref-edits [["  (let [cc (compare (count a) (count b))]\n    (if (not (zero? cc))\n      cc\n      (compare-sequential (sort rank a) (sort rank b)))))"
+               "  (compare-sequential (sort rank a) (sort rank b)))"]]}
+
+ {:id :cedn-06 :repo "canonical-edn" :file "src/cedn/emit.cljc" :var emit
+  :kind #{:long-form}
+  :instruction "Add a branch before the final :else that, on the JVM only (reader conditional :clj), emits ratio values (ratio?) as the canonical text of their double value via number/format-double. For example 1/2 emits 0.5."
+  :check {:requires [[cedn.emit :as emit]]
+          :asserts [(= "0.5" (emit/emit-str :cedn-p (/ 1 2)))
+                    (= "[0.25 1]" (emit/emit-str :cedn-p [(/ 1 4) 1]))
+                    (= "{:a 1.5}" (emit/emit-str :cedn-p {:a (/ 3 2)}))
+                    (= "nil" (emit/emit-str :cedn-p nil))]}
+  :ref-edits [["    :else\n    (err/throw-unsupported-type value)))"
+               "    #?@(:clj [(ratio? value)\n              (.append sb (number/format-double (double value)))])\n\n    :else\n    (err/throw-unsupported-type value)))"]]}
+
+ {:id :cedn-07 :repo "canonical-edn" :file "src/cedn/emit.cljc" :var emit
+  :kind #{:long-form}
+  :instruction "Reject qualified symbols: in the symbol branch, if the symbol has a namespace, call (err/throw-invalid-name value \"qualified symbol\") before emitting anything."
+  :check {:requires [[cedn.emit :as emit]]
+          :asserts [(= "a" (emit/emit-str :cedn-p (quote a)))
+                    (= {:cedn/error :cedn/invalid-name :cedn/reason "qualified symbol"}
+                       (select-keys (throws-data (fn [] (emit/emit-str :cedn-p (quote a/b)))) [:cedn/error :cedn/reason]))
+                    (= ":a/b" (emit/emit-str :cedn-p :a/b))
+                    (= "(a b)" (emit/emit-str :cedn-p (list (quote a) (quote b))))]}
+  :ref-edits [["      (when-let [reason (token/symbol-error value)]"
+               "      (when ns\n        (err/throw-invalid-name value \"qualified symbol\"))\n      (when-let [reason (token/symbol-error value)]"]]}
+
+ {:id :cedn-08 :repo "canonical-edn" :file "src/cedn/reader.cljc" :var parse-inst
+  :kind #{:long-form :deep-nesting}
+  :instruction "Reject timestamps whose year is before 1970: fail with the reason \"year before 1970\"."
+  :check {:requires [[cedn.reader :as reader]]
+          :asserts [(= "year before 1970" (:cedn/reason (throws-data (fn [] (reader/parse-inst "1969-12-31T23:59:59Z")))))
+                    (= (java.time.Instant/parse "1970-01-01T00:00:00Z") (reader/parse-inst "1970-01-01"))
+                    (= (java.time.Instant/parse "2020-02-29T10:20:30.500Z") (reader/parse-inst "2020-02-29T10:20:30.5Z"))
+                    (= "month out of range" (:cedn/reason (throws-data (fn [] (reader/parse-inst "2020-13-01")))))]}
+  :ref-edits [["        (not (<= 1 mo 12))                 (fail! \"month out of range\")"
+               "        (< y 1970)                         (fail! \"year before 1970\")\n        (not (<= 1 mo 12))                 (fail! \"month out of range\")"]]}
+
+ {:id :cedn-09 :repo "canonical-edn" :file "src/cedn/reader.cljc" :var parse-inst
+  :kind #{:long-form :deep-nesting}
+  :instruction "Accept a leap second: when the seconds field is exactly 60, treat it as 59 instead of failing. Keep all other validation."
+  :check {:requires [[cedn.reader :as reader]]
+          :asserts [(= (reader/parse-inst "2016-12-31T23:59:59Z") (reader/parse-inst "2016-12-31T23:59:60Z"))
+                    (= (java.time.Instant/parse "2016-12-31T23:59:59.250Z") (reader/parse-inst "2016-12-31T23:59:60.25Z"))
+                    (= "second out of range" (:cedn/reason (throws-data (fn [] (reader/parse-inst "2016-12-31T23:59:61Z")))))
+                    (= (java.time.Instant/parse "2020-01-01T00:00:00Z") (reader/parse-inst "2020"))]}
+  :ref-edits [["          sec    (if sec (parse-long* sec) 0)" "          sec    (if sec (parse-long* sec) 0)\n          sec    (if (= 60 sec) 59 sec)"]]}
+
+ {:id :cedn-10 :repo "canonical-edn" :file "src/cedn/number.cljc" :var ecma-reformat
+  :kind #{:long-form :deep-nesting}
+  :instruction "Lower the rule 1 integer-form threshold from n <= 21 to n <= 15, so larger values fall through to the later rules. Update the comment."
+  :check {:requires [[cedn.number :as number]]
+          :asserts [(= "1e+15" (number/format-double 1e15))
+                    (= "100000000000000.0" (number/format-double 1e14))
+                    (= "123.456" (number/format-double 123.456))
+                    (= "1.5e-7" (number/format-double 1.5e-7))
+                    (= "-2.5e+20" (number/format-double -2.5e20))]}
+  :ref-edits [[";; Rule 1: k ≤ n ≤ 21" ";; Rule 1: k ≤ n ≤ 15"]
+              ["(and (<= k n) (<= n 21))" "(and (<= k n) (<= n 15))"]]}
+
+ {:id :cedn-11 :repo "canonical-edn" :file "src/cedn/number.cljc" :var ecma-reformat
+  :kind #{:long-form :deep-nesting}
+  :instruction "Extend rule 3 (plain 0.000...digits form) from -5 <= n <= 0 to -8 <= n <= 0. Update the comment."
+  :check {:requires [[cedn.number :as number]]
+          :asserts [(= "0.00000015" (number/format-double 1.5e-7))
+                    (= "0.000000001" (number/format-double 1e-9))
+                    (= "1e-10" (number/format-double 1e-10))
+                    (= "0.001" (number/format-double 0.001))
+                    (= "1e+21" (number/format-double 1e21))]}
+  :ref-edits [[";; Rule 3: -5 ≤ n ≤ 0" ";; Rule 3: -8 ≤ n ≤ 0"]
+              ["(and (<= -5 n) (<= n 0))" "(and (<= -8 n) (<= n 0))"]]}
+
+ {:id :cedn-12 :repo "canonical-edn" :file "src/cedn/number.cljc" :var format-double
+  :kind #{:deep-nesting}
+  :instruction "Format negative zero as \"-0.0\" instead of \"0.0\", on both platforms. Update the docstring."
+  :check {:requires [[cedn.number :as number]]
+          :asserts [(= "-0.0" (number/format-double -0.0))
+                    (= "0.0" (number/format-double 0.0))
+                    (= "1.5" (number/format-double 1.5))
+                    (= "100.0" (number/format-double 100.0))]}
+  :ref-edits [["       (if (and (zero? x) (neg? (Math/copySign 1.0 x)))\n         \"0.0\"" "       (if (and (zero? x) (neg? (Math/copySign 1.0 x)))\n         \"-0.0\""]
+              ["       (if (and (zero? x) (neg? (/ 1.0 x)))\n         \"0.0\"" "       (if (and (zero? x) (neg? (/ 1.0 x)))\n         \"-0.0\""]]}
+
+ {:id :cedn-13 :repo "canonical-edn" :file "src/cedn/token.cljc" :var well-formed-unicode?
+  :kind #{:deep-nesting}
+  :instruction "Also return false when s contains the noncharacters U+FFFE or U+FFFF. Update the docstring."
+  :check {:requires [[cedn.token :as token]]
+          :asserts [(false? (token/well-formed-unicode? "a\uFFFE"))
+                    (false? (token/well-formed-unicode? "\uFFFFb"))
+                    (true? (token/well-formed-unicode? "abc"))
+                    (true? (token/well-formed-unicode? "\uD83D\uDE00"))
+                    (false? (token/well-formed-unicode? "\uD83D"))]}
+  :ref-edits [["            (low-surrogate? c) false" "            (low-surrogate? c) false\n            (>= c 0xFFFE)      false"]]}
+
+ {:id :cedn-14 :repo "canonical-edn" :file "src/cedn/schema.cljc" :var cedn-p-explain
+  :kind #{:long-form}
+  :instruction "Add :cedn/depth, the number of entries in path (count path), to every error map this function returns."
+  :check {:requires [[cedn.schema :as schema]]
+          :asserts [(= 2 (:cedn/depth (schema/explain :cedn-p [1 [Double/NaN]])))
+                    (= 0 (:cedn/depth (schema/explain :cedn-p (Object.))))
+                    (= 1 (:cedn/depth (schema/explain :cedn-p {:a (keyword "a b")})))
+                    (= 1 (:cedn/depth (schema/explain :cedn-p ["\uD83D"])))
+                    (= :cedn/invalid-number (:cedn/error (schema/explain :cedn-p [Double/NaN])))
+                    (nil? (schema/explain :cedn-p [1 2]))]}
+  :ref-edits [["                       :cedn/value v\n                       :cedn/path  path})\n    (keyword? v)"
+               "                       :cedn/value v\n                       :cedn/path  path\n                       :cedn/depth (count path)})\n    (keyword? v)"]
+              ["                       :cedn/path   path})\n    (symbol? v)" "                       :cedn/path   path\n                       :cedn/depth  (count path)})\n    (symbol? v)"]
+              ["                       :cedn/path   path})\n    (number/cedn-int? v)" "                       :cedn/path   path\n                       :cedn/depth  (count path)})\n    (number/cedn-int? v)"]
+              [":cedn/error :cedn/invalid-number\n                       :cedn/value v\n                       :cedn/path  path}"
+               ":cedn/error :cedn/invalid-number\n                       :cedn/value v\n                       :cedn/path  path\n                       :cedn/depth (count path)}"]
+              [":cedn/error :cedn/out-of-range\n                       :cedn/value v\n                       :cedn/path  path}"
+               ":cedn/error :cedn/out-of-range\n                       :cedn/value v\n                       :cedn/path  path\n                       :cedn/depth (count path)}"]
+              [":cedn/path  path}))" ":cedn/path  path\n                     :cedn/depth (count path)}))"]]}
+
+ {:id :cedn-15 :repo "canonical-edn" :file "src/cedn/schema.cljc" :var schema-for
+  :kind #{:small}
+  :instruction "Accept :cedn/p as an alias for :cedn-p (it returns :cedn-p)."
+  :check {:requires [[cedn.schema :as schema]]
+          :asserts [(= :cedn-p (schema/schema-for :cedn/p))
+                    (= :cedn-p (schema/schema-for :cedn-p))
+                    (= :cedn/unknown-profile (:cedn/error (throws-data (fn [] (schema/schema-for :x)))))
+                    (= :cedn/unsupported-profile (:cedn/error (throws-data (fn [] (schema/schema-for :cedn-r)))))]
+          :tests [cedn.schema-test]}
+  :ref-edits [["    :cedn-p :cedn-p\n" "    :cedn-p :cedn-p\n    :cedn/p :cedn-p\n"]]}
+
+ {:id :cedn-16 :repo "canonical-edn" :file "src/cedn/reader.cljc" :var hex->bytes
+  :kind #{:deep-nesting}
+  :instruction "Accept an optional \"0x\" prefix on the string, which is stripped before validation and parsing."
+  :check {:requires [[cedn.reader :as reader]]
+          :asserts [(= [10 -1] (vec (reader/hex->bytes "0x0aff")))
+                    (= [10 -1] (vec (reader/hex->bytes "0aff")))
+                    (= [] (vec (reader/hex->bytes "0x")))
+                    (= :cedn/invalid-tag-form (:cedn/error (throws-data (fn [] (reader/hex->bytes "0xabc")))))
+                    (= :cedn/invalid-tag-form (:cedn/error (throws-data (fn [] (reader/hex->bytes 12)))))]}
+  :ref-edits [["  (when-not (re-matches hex-pattern s)" "  (let [s (if (.startsWith ^String s \"0x\") (subs s 2) s)]\n  (when-not (re-matches hex-pattern s)"]
+              ["               arr))))" "               arr)))))"]]}
+
+ {:id :cedn-17 :repo "canonical-edn" :file "src/cedn/token.cljc" :var component-error
+  :kind #{:deep-nesting}
+  :instruction "Also reject components longer than 64 characters, with the reason \"too long\". Check this right after the empty-component check."
+  :check {:requires [[cedn.token :as token]]
+          :asserts [(= "too long" (token/keyword-error (keyword (apply str (repeat 65 "a")))))
+                    (nil? (token/keyword-error (keyword (apply str (repeat 64 "a")))))
+                    (= "too long" (token/symbol-error (symbol (apply str (repeat 70 "b")))))
+                    (= "leading digit" (token/symbol-error (symbol "1a")))
+                    (= "empty component" (token/keyword-error (keyword "")))]
+          :tests [cedn.token-test]}
+  :ref-edits [["      (zero? n)                        \"empty component\"" "      (zero? n)                        \"empty component\"\n      (> n 64)                         \"too long\""]]}
+
+ {:id :cedn-18 :repo "canonical-edn" :file "src/cedn/order.cljc" :var compare-named
+  :kind #{:small}
+  :instruction "Sort an absent namespace after any present namespace (currently it sorts before). Update the docstring."
+  :check {:requires [[cedn.order :as order]]
+          :asserts [(pos? ((var order/compare-named) :a :x/a))
+                    (neg? ((var order/compare-named) :x/a :a))
+                    (neg? ((var order/compare-named) :a :b))
+                    (zero? ((var order/compare-named) :x/a :x/a))]}
+  :ref-edits [["      (nil? ans) -1\n      (nil? bns)  1" "      (nil? ans)  1\n      (nil? bns) -1"]]}
+
+ {:id :cedn-19 :repo "canonical-edn" :file "src/cedn/emit.cljc" :var emit-string-char
+  :kind #{:deep-nesting}
+  :instruction "Also escape U+2028 and U+2029 (line and paragraph separator) as \\u2028 and \\u2029, the same way as the control characters."
+  :check {:requires [[cedn.emit :as emit]]
+          :asserts [(= "\"a\\u2028b\\u2029\"" (emit/emit-str :cedn-p "a\u2028b\u2029"))
+                    (= "\"\\u0001\"" (emit/emit-str :cedn-p "\u0001"))
+                    (= "\"\\n\"" (emit/emit-str :cedn-p "\n"))
+                    (= "\"é\"" (emit/emit-str :cedn-p "é"))]}
+  :ref-edits [["              (= c 0x7F))" "              (= c 0x7F)\n              (= c 0x2028)\n              (= c 0x2029))"]]}
+
+ {:id :cedn-20 :repo "canonical-edn" :file "src/cedn/order.cljc" :var rank
+  :kind #{:long-form}
+  :instruction "Order booleans with true before false (currently false < true). Update the docstring if needed."
+  :check {:requires [[cedn.order :as order]]
+          :asserts [(neg? (order/rank true false))
+                    (pos? (order/rank false true))
+                    (zero? (order/rank true true))
+                    (neg? (order/rank nil true))
+                    (neg? (order/rank 1 2))]}
+  :ref-edits [["          1 (compare a b)  ;; booleans: false < true" "          1 (compare b a)  ;; booleans: true < false"]]}
+
+ {:id :cedn-21 :repo "canonical-edn" :file "src/cedn/schema.cljc" :var explain-map
+  :kind #{:deep-nesting}
+  :instruction "For an invalid key, report the path entry as [:key k] instead of k (so the path becomes (conj path [:key k])). Errors in values keep the path entry k."
+  :check {:requires [[cedn.schema :as schema]]
+          :asserts [(= [[:key (keyword "a b")]] (:cedn/path (schema/explain :cedn-p {(keyword "a b") 1})))
+                    (= [:a] (:cedn/path (schema/explain :cedn-p {:a Double/NaN})))
+                    (= [0 [:key (keyword "x y")]] (:cedn/path (schema/explain :cedn-p [{(keyword "x y") 2}])))
+                    (nil? (schema/explain :cedn-p {:a 1}))]}
+  :ref-edits [["(cedn-p-explain k (conj path k))" "(cedn-p-explain k (conj path [:key k]))"]]}]

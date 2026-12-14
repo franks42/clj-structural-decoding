@@ -1,0 +1,366 @@
+;; scripts/run.clj — Phase 3 harness: delimiter tokenization experiment.
+;;
+;;   bb scripts/run.clj verify [--tasks id,id]           ; task sanity: original fails, reference passes,
+;;                                                        ; one-line condense reads back equal
+;;   bb scripts/run.clj run [--variants A,B] [--tasks id,id] [--samples 3] [--think on]
+;;                                                        ; appends to results/runs.edn, skips runs already there
+;;   bb scripts/run.clj show-prompt <task-id> [variant]  ; print the messages a variant would send
+;;
+;; Server: experiment oMLX on 127.0.0.1:8125 (scripts/exp-server.sh).
+(ns run
+  (:require [babashka.fs :as fs]
+            [babashka.http-client :as http]
+            [babashka.process :as p]
+            [cheshire.core :as json]
+            [clojure.edn :as edn]
+            [clojure.string :as str]
+            [edamame.core :as e]
+            [rewrite-clj.node :as n]
+            [rewrite-clj.parser :as rp]
+            [rewrite-clj.zip :as z]))
+
+(def root (str (fs/parent (fs/parent (fs/absolutize *file*)))))
+(def dev-dir (str (fs/home) "/Development"))
+(def url "http://127.0.0.1:8125/v1/chat/completions")
+(def server-log (str (fs/home) "/.omlx-exp/logs/exp-server.out"))
+(def runs-file (str root "/results/runs.edn"))
+(def work-dir (str (fs/temp-dir) "/cljdelim-work"))
+
+(def orig "Qwen4-35B-A3B-oQ6e-mtp")
+(def variants
+  (array-map
+   "A"  {:model orig}
+   "A1" {:model orig :one-line true}
+   "B"  {:model orig :logit-bias -3}
+   "D"  {:model orig :grammar true}
+   "C"  {:model (str orig "-cljdelim")}
+   "C1" {:model (str orig "-cljdelim") :one-line true}
+   "C0" {:model (str orig "-cljdelim-nosup")}))
+
+;; ---------------------------------------------------------------------------
+;; tasks
+
+(defn load-tasks []
+  (->> (fs/glob (str root "/tasks") "*.edn")
+       (map str) sort
+       (mapcat (comp edn/read-string slurp))
+       vec))
+
+(defn select-tasks [tasks ids]
+  (if ids (filterv #(contains? (set ids) (name (:id %))) tasks) tasks))
+
+;; ---------------------------------------------------------------------------
+;; reading Clojure
+
+(def parse-opts
+  {:all true :read-cond :allow :features #{:clj}
+   :auto-resolve (fn [k] (if (= :current k) 'user k))
+   :readers (fn [t] (fn [v] (list 'tagged t v)))})
+
+(def def-ops #{"def" "defn" "defn-" "defmacro" "defonce" "defmulti" "defprotocol" "defrecord"})
+
+(defn- non-ws [node] (remove n/whitespace-or-comment? (n/children node)))
+
+(defn def-name
+  "Name string of a def-like list node, or nil."
+  [node]
+  (when (= :list (n/tag node))
+    (let [[op nm] (non-ws node)]
+      (when (and op (contains? def-ops (n/string op)) nm)
+        (let [nm (if (= :meta (n/tag nm)) (last (non-ws nm)) nm)]
+          (n/string nm))))))
+
+(defn find-target
+  "zloc of the def-like form named var-name (top level or inside a reader conditional)."
+  [src var-name]
+  (z/find (z/of-string src) z/next #(= (str var-name) (def-name (z/node %)))))
+
+(defn ns-header
+  "Namespace name and alias lines for the prompt."
+  [src]
+  (let [form (first (e/parse-string-all src parse-opts))
+        reqs (->> form (filter seq?) (filter #(= :require (first %))) (mapcat rest))
+        aliases (for [r reqs :when (vector? r)
+                      :let [m (apply hash-map (rest r))] :when (:as m)]
+                  (str (:as m) " = " (first r)))]
+    (str "Namespace: " (second form)
+         (when (seq aliases) (str "\nAliases: " (str/join ", " aliases))))))
+
+;; one-line condensing: comments dropped, whitespace runs -> one space,
+;; multi-line strings -> \n escapes. Checked by reading back.
+(defn condense [node]
+  (cond
+    (and (= :multi-line (n/tag node)))
+    (let [v (n/sexpr node)] (n/token-node v (pr-str v)))
+
+    (n/inner? node)
+    (let [kids (->> (n/children node) (remove n/whitespace-or-comment?) (map condense))
+          tag (n/tag node)
+          sep (fn [ks] (butlast (interleave ks (repeat (n/spaces 1)))))]
+      (n/replace-children node
+                          ;; not :reader-macro / :namespaced-map: `#?(`, `#:a{` take no space
+                          (if (#{:list :vector :map :set :fn :meta :uneval} tag)
+                            (vec (sep kids))
+                            (vec kids))))
+    :else node))
+
+(defn one-line [form-str]
+  (let [out (n/string (condense (rp/parse-string form-str)))]
+    (when-not (= (pr-str (e/parse-string form-str parse-opts)) (pr-str (e/parse-string out parse-opts)))
+      (throw (ex-info "condensed form does not read back equal" {:form form-str :out out})))
+    out))
+
+;; ---------------------------------------------------------------------------
+;; output analysis
+
+(defn strip-fences [s]
+  (let [s (str/trim (or s ""))
+        s (str/trim (str/replace s #"(?s)^.*</think>" ""))]
+    (if-let [[_ inner] (re-find #"(?s)```[a-zA-Z]*\n?(.*?)```" s)]
+      (str/trim inner)
+      s)))
+
+(defn delims-balanced?
+  "Lexer-aware delimiter balance check (skips strings, regexes, chars, comments)."
+  [s]
+  (let [close {\) \( \] \[ \} \{}
+        n (count s)]
+    (loop [i 0 stack () mode :code]
+      (if (>= i n)
+        (and (= mode :code) (empty? stack))
+        (let [c (.charAt ^String s i)]
+          (case mode
+            :string  (cond (= c \\) (recur (+ i 2) stack :string)
+                           (= c \") (recur (inc i) stack :code)
+                           :else (recur (inc i) stack :string))
+            :comment (recur (inc i) stack (if (= c \newline) :code :comment))
+            :code    (cond (= c \") (recur (inc i) stack :string)
+                           (= c \;) (recur (inc i) stack :comment)
+                           (= c \\) (recur (+ i 2) stack :code)
+                           (#{\( \[ \{} c) (recur (inc i) (conj stack c) :code)
+                           (close c) (if (= (peek stack) (close c))
+                                       (recur (inc i) (pop stack) :code)
+                                       false)
+                           :else (recur (inc i) stack :code))))))))
+
+(defn analyze [content var-name]
+  (let [s (strip-fences content)
+        forms (try (e/parse-string-all s parse-opts) (catch Exception ex {:error (ex-message ex)}))
+        parses? (vector? forms)]
+    {:form-str s
+     :delims-balanced? (delims-balanced? s)
+     :parses? parses?
+     :parse-error (when-not parses? (:error forms))
+     :n-forms (when parses? (count forms))
+     :single-form? (and parses? (= 1 (count forms)))
+     :name-kept? (boolean (when (and parses? (seq forms))
+                            (some-> (try (rp/parse-string s) (catch Exception _ nil)) def-name (= (str var-name)))))}))
+
+;; ---------------------------------------------------------------------------
+;; validation: splice into a scratch copy of the repo, run the check in a fresh bb
+
+(defn repo-copy [repo]
+  (let [dst (str work-dir "/" repo)]
+    (when-not (fs/exists? dst)
+      (fs/create-dirs dst)
+      (doseq [d ["src" "test"]] (fs/copy-tree (str dev-dir "/" repo "/" d) (str dst "/" d))))
+    dst))
+
+(defn ascii-pr
+  "pr-str with every non-ASCII char as \\uXXXX, so lone surrogates survive the UTF-8 script file."
+  [x]
+  (let [s (pr-str x) sb (StringBuilder.)]
+    (doseq [c s] (if (< (int c) 128) (.append sb c) (.append sb (format "\\u%04x" (int c)))))
+    (str sb)))
+
+(defn check-script [{:keys [requires asserts tests]}]
+  (str "(def __res (atom {}))\n"
+       "(defn throws-data [f] (try (f) nil (catch Throwable t (or (ex-data t) {:ex (str t)}))))\n"
+       "(try (require " (str/join " " (map #(str "'" (pr-str %)) requires)) ")\n"
+       "  (swap! __res assoc :evals? true)\n"
+       "  (catch Throwable t (swap! __res assoc :evals? false :error (str (ex-message t) \" \" (some-> t ex-cause ex-message)))))\n"
+       "(when (:evals? @__res)\n"
+       "  (swap! __res assoc :asserts\n"
+       "    [" (str/join "\n     "
+                         (for [a asserts]
+                           (str "(try (boolean " (ascii-pr a) ") (catch Throwable t (str \"EX \" (ex-message t))))")))
+       "])\n"
+       (when (seq tests)
+         (str "  (require 'clojure.test " (str/join " " (map #(str "'" %) tests)) ")\n"
+              "  (swap! __res assoc :tests (select-keys (binding [clojure.test/*test-out* (java.io.StringWriter.)]\n"
+              "    (clojure.test/run-tests " (str/join " " (map #(str "'" %) tests)) ")) [:test :pass :fail :error]))\n"))
+       ")\n"
+       "(println \"RESULT\" (pr-str @__res))\n"))
+
+(defn run-check
+  "Splice form-str in place of the task's target form (nil = keep original), run the check."
+  [{:keys [repo file var check]} form-str]
+  (let [dir (repo-copy repo)
+        path (str dir "/" file)
+        pristine (slurp (str dev-dir "/" repo "/" file))]
+    (try
+      (let [src (if form-str
+                  (z/root-string (z/replace (find-target pristine var) (rp/parse-string form-str)))
+                  pristine)]
+        (spit path src)
+        (let [script (str dir "/__check.clj")
+              _ (spit script (check-script check))
+              proc (p/process {:dir dir :out :string :err :string} "bb" "-cp" "src:test" script)
+              res (deref proc 120000 ::timeout)]
+          (if (= res ::timeout)
+            (do (p/destroy-tree proc) {:evals? false :error "check timeout"})
+            (let [line (some #(when (str/starts-with? % "RESULT ") (subs % 7)) (str/split-lines (:out res)))
+                  r (if line (edn/read-string line) {:evals? false :error (str "no result: " (subs (str (:err res)) 0 (min 400 (count (:err res)))))})
+                  asserts (:asserts r)
+                  t (:tests r)]
+              (assoc r :check-pass? (boolean (and (:evals? r) (seq asserts) (every? true? asserts)
+                                                  (or (nil? t) (zero? (+ (:fail t) (:error t)))))))))))
+      (catch Exception ex {:evals? false :check-pass? false :error (str "splice: " (ex-message ex))})
+      (finally (spit path pristine)))))
+
+;; ---------------------------------------------------------------------------
+;; prompts and requests
+
+(def system-prompt
+  (str "You are a Clojure form editor. You receive a namespace header, one top-level form, and an "
+       "instruction. Reply with exactly one top-level Clojure form: the complete replacement for the "
+       "given form, with the instruction applied. Keep the same def name. Keep reader conditionals "
+       "(#?) for every platform. No prose, no explanations, no Markdown code fences."))
+
+(defn messages [task variant-cfg]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        form (if (:one-line variant-cfg) (one-line form) form)]
+    [{:role "system" :content (cond-> system-prompt
+                                (:one-line variant-cfg) (str " Emit the form on a single line."))}
+     {:role "user" :content (str (ns-header src) "\n\nForm:\n" form "\n\nInstruction: " (:instruction task))}]))
+
+(def bias-ids (delay (json/parse-string (slurp (str root "/results/phase1/bias_delim_ids.json")))))
+(def grammar (delay (slurp (str root "/scripts/clojure-form.ebnf"))))
+
+(defn request-body [task variant-cfg temperature think?]
+  (cond-> {:model (:model variant-cfg)
+           :messages (messages task variant-cfg)
+           :temperature temperature
+           :max_tokens (if think? 12000 4096)
+           :chat_template_kwargs {:enable_thinking think?}}
+    (:logit-bias variant-cfg) (assoc :logit_bias (into {} (map (fn [i] [(str i) (:logit-bias variant-cfg)]) @bias-ids)))
+    (:grammar variant-cfg) (assoc :structured_outputs {:grammar @grammar})))
+
+(defn log-size [] (if (fs/exists? server-log) (fs/size server-log) 0))
+
+(defn mtp-stats
+  "MTP summary lines the server logged since byte offset off."
+  [off]
+  (let [new (with-open [raf (java.io.RandomAccessFile. server-log "r")]
+              (let [len (.length raf) buf (byte-array (max 0 (- len off)))]
+                (.seek raf off) (.readFully raf buf) (String. buf "UTF-8")))
+        ms (re-seq #"MTP\[\d+\] finish=(\w+) tokens=(\d+) cycles=(\d+) tok/cycle=([\d.]+) accept=(\d+)/(\d+)" new)]
+    (when-let [[_ fin tok cyc tpc acc tot] (last ms)]
+      {:finish fin :tokens (parse-long tok) :cycles (parse-long cyc) :tok-per-cycle (parse-double tpc)
+       :accepted (parse-long acc) :drafted (parse-long tot)})))
+
+(defn call-model [body]
+  (let [off (log-size)
+        t0 (System/currentTimeMillis)
+        resp (http/post url {:headers {"content-type" "application/json"}
+                             :body (json/generate-string body)
+                             :timeout 900000 :throw false})
+        wall (- (System/currentTimeMillis) t0)
+        _ (Thread/sleep 300)                       ; let the server flush its log line
+        r (json/parse-string (:body resp) true)]
+    (if (not= 200 (:status resp))
+      {:http-status (:status resp) :error (str (:body resp)) :wall-ms wall}
+      (let [m (get-in r [:choices 0 :message]) u (:usage r)]
+        {:content (:content m)
+         :reasoning-chars (count (or (:reasoning_content m) (:reasoning m) ""))
+         :finish-reason (get-in r [:choices 0 :finish_reason])
+         :prompt-tokens (:prompt_tokens u) :completion-tokens (:completion_tokens u)
+         :reasoning-tokens (get-in u [:completion_tokens_details :reasoning_tokens])
+         :cached-tokens (get-in u [:prompt_tokens_details :cached_tokens])
+         :ttft (:time_to_first_token u) :gen-tps (:generation_tokens_per_second u)
+         :wall-ms wall :mtp (mtp-stats off)}))))
+
+;; ---------------------------------------------------------------------------
+;; commands
+
+(defn parse-args [args]
+  (loop [[a b & more :as args] args m {}]
+    (cond (empty? args) m
+          (str/starts-with? a "--") (recur more (assoc m (keyword (subs a 2)) b))
+          :else (recur (rest args) (update m :pos (fnil conj []) a)))))
+
+(defn verify [{:keys [tasks]}]
+  (let [ts (select-tasks (load-tasks) (some-> tasks (str/split #",")))
+        bad (atom 0)]
+    (doseq [t ts]
+      (let [src (slurp (str dev-dir "/" (:repo t) "/" (:file t)))
+            zl (find-target src (:var t))
+            form (some-> zl z/string)
+            ol (try (one-line form) :ok (catch Exception ex (str "FAIL " (ex-message ex))))
+            o (run-check t nil)
+            ref (let [f (str root "/tasks/ref/" (name (:id t)) ".clj")]
+                  (cond
+                    (fs/exists? f) (slurp f)
+                    (:ref-edits t) (reduce (fn [s [old new]]
+                                             (let [i (str/index-of s old)]
+                                               (when (or (nil? i) (not= i (str/last-index-of s old)))
+                                                 (throw (ex-info (str (name (:id t)) ": ref-edit must match once: " old) {})))
+                                               (str (subs s 0 i) new (subs s (+ i (count old))))))
+                                           form (:ref-edits t))))
+            r (if ref (run-check t ref) {:check-pass? false :error "no reference file"})
+            ok? (and zl (= :ok ol) (not (:check-pass? o)) (:check-pass? r))]
+        (when-not ok? (swap! bad inc))
+        (println (format "%-10s %-4s target=%s lines=%-3d one-line=%s original-pass=%s reference-pass=%s"
+                         (name (:id t)) (if ok? "ok" "BAD") (boolean zl) (count (str/split-lines (or form "")))
+                         ol (:check-pass? o) (:check-pass? r)))
+        (when-not ok?
+          (println "   original:" (pr-str (dissoc o :check-pass?)))
+          (println "   reference:" (pr-str (dissoc r :check-pass?))))))
+    (println (count ts) "tasks," @bad "bad")
+    (when (pos? @bad) (System/exit 1))))
+
+(defn done-keys []
+  (if (fs/exists? runs-file)
+    (->> (str/split-lines (slurp runs-file)) (remove str/blank?)
+         (map edn/read-string) (map (juxt :variant :task :sample :think)) set)
+    #{}))
+
+(defn run! [{:keys [variants tasks samples think]}]
+  (let [vs (if variants (str/split variants #",") (keys run/variants))
+        ts (select-tasks (load-tasks) (some-> tasks (str/split #",")))
+        n (parse-long (or samples "3"))
+        think? (= "on" think)
+        done (done-keys)]
+    (fs/create-dirs (fs/parent runs-file))
+    (doseq [v vs t ts s (range (inc n))
+            :let [k [v (:id t) s think?]] :when (not (done k))]
+      (let [cfg (get run/variants v)
+            temp (if (zero? s) 0.0 0.6)
+            res (try (call-model (request-body t cfg temp think?))
+                     (catch Exception ex {:error (str "request: " (ex-message ex))}))
+            an (when (:content res) (analyze (:content res) (:var t)))
+            chk (when (:parses? an) (run-check t (:form-str an)))
+            rec (merge {:variant v :task (:id t) :kind (:kind t) :sample s :temperature temp :think think?
+                        :model (:model cfg) :at (str (java.time.Instant/now))}
+                       res (dissoc an :form-str)
+                       (select-keys chk [:evals? :check-pass? :asserts :tests])
+                       (when-let [err (:error chk)] {:check-error err}))]
+        (spit runs-file (str (pr-str rec) "\n") :append true)
+        (println (format "%-3s %-10s s%d %-5s parse=%-5s bal=%-5s eval=%-5s pass=%-5s tok=%-5s %.1fs mtp=%s"
+                         v (name (:id t)) s (if think? "think" "") (:parses? an) (:delims-balanced? an)
+                         (:evals? chk) (:check-pass? chk) (:completion-tokens res)
+                         (/ (or (:wall-ms res) 0) 1000.0)
+                         (some-> (:mtp res) ((fn [m] (format "%d/%d" (:accepted m) (:drafted m)))))))
+        (flush)))))
+
+(let [[cmd & args] *command-line-args*
+      opts (parse-args args)]
+  (case cmd
+    "verify" (verify opts)
+    "run" (run! opts)
+    "show-prompt" (let [[id v] (:pos opts)
+                        t (first (select-tasks (load-tasks) [id]))]
+                    (doseq [m (messages t (get variants (or v "A")))]
+                      (println "---" (:role m)) (println (:content m))))
+    (println "usage: bb scripts/run.clj verify|run|show-prompt ...")))
