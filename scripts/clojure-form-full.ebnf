@@ -1,0 +1,22 @@
+root     ::= ws form ws
+form     ::= list | vector | map | set | anonfn | rcond | nsmap | string | regex | char | prefixed | tagged | symval | atom
+list     ::= "(" items ")"
+vector   ::= "[" items "]"
+map      ::= "{" items "}"
+set      ::= "#{" items "}"
+anonfn   ::= "#(" items ")"
+rcond    ::= ("#?(" | "#?@(") items ")"
+nsmap    ::= ("#:" atom | "#::" atom?) ws map
+items    ::= (ws form)* ws
+prefixed ::= ("'" | "`" | "~@" | "~" | "@" | "^" | "#'" | "#_" | "#=") ws form
+tagged   ::= "#" tagstart atomrest ws form
+symval   ::= "##" atom
+string   ::= "\"" strchar* "\""
+regex    ::= "#\"" strchar* "\""
+strchar  ::= [^"\\] | "\\" [^\n]
+char     ::= "\\" ( [a-zA-Z] [a-zA-Z0-9]* | [^ \t\n\r] )
+atom     ::= atomstart atomrest
+atomstart ::= [^ \t\n\r,()\[\]{}"\\;@^`~#']
+atomrest ::= [^ \t\n\r,()\[\]{}"\\;@^`~]*
+tagstart ::= [a-zA-Z]
+ws       ::= ( [ \t\n\r,] | ";" [^\n]* "\n" )*

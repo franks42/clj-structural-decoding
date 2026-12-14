@@ -255,10 +255,24 @@
   (let [new (with-open [raf (java.io.RandomAccessFile. server-log "r")]
               (let [len (.length raf) buf (byte-array (max 0 (- len off)))]
                 (.seek raf off) (.readFully raf buf) (String. buf "UTF-8")))
-        ms (re-seq #"MTP\[\d+\] finish=(\w+) tokens=(\d+) cycles=(\d+) tok/cycle=([\d.]+) accept=(\d+)/(\d+)" new)]
-    (when-let [[_ fin tok cyc tpc acc tot] (last ms)]
-      {:finish fin :tokens (parse-long tok) :cycles (parse-long cyc) :tok-per-cycle (parse-double tpc)
-       :accepted (parse-long acc) :drafted (parse-long tot)})))
+        ;; one request can log several segments (finish=parked ... then finish=stop): sum them.
+        ;; copy=a/b: tokens drafted by copying from the prompt (accepted/proposed), separate from
+        ;; accept=a/b, the MTP head's own drafts.
+        segs (for [line (str/split-lines new)
+                   :let [m (re-find #"MTP\[\d+\] finish=(\w+) tokens=(\d+) cycles=(\d+) tok/cycle=[\d.]+ accept=(\d+)/(\d+)" line)]
+                   :when m
+                   :let [[_ fin tok cyc acc tot] m
+                         [_ ca ct] (re-find #" copy=(\d+)/(\d+)" line)]]
+               {:finish fin :tokens (parse-long tok) :cycles (parse-long cyc)
+                :accepted (parse-long acc) :drafted (parse-long tot)
+                :copy-accepted (some-> ca parse-long) :copy-proposed (some-> ct parse-long)})]
+    (when (seq segs)
+      (let [sum (fn [k] (reduce + (keep k segs)))]
+        {:segments (count segs) :finish (:finish (last segs))
+         :tokens (sum :tokens) :cycles (sum :cycles)
+         :tok-per-cycle (when (pos? (sum :cycles)) (double (/ (sum :tokens) (sum :cycles))))
+         :accepted (sum :accepted) :drafted (sum :drafted)
+         :copy-accepted (sum :copy-accepted) :copy-proposed (sum :copy-proposed)}))))
 
 (defn call-model [body]
   (let [off (log-size)
@@ -279,6 +293,7 @@
          :reasoning-tokens (get-in u [:completion_tokens_details :reasoning_tokens])
          :cached-tokens (get-in u [:prompt_tokens_details :cached_tokens])
          :ttft (:time_to_first_token u) :gen-tps (:generation_tokens_per_second u)
+         :model-load-s (:model_load_duration u) :total-time-s (:total_time u)
          :wall-ms wall :mtp (mtp-stats off)}))))
 
 ;; ---------------------------------------------------------------------------
@@ -351,7 +366,7 @@
                          v (name (:id t)) s (if think? "think" "") (:parses? an) (:delims-balanced? an)
                          (:evals? chk) (:check-pass? chk) (:completion-tokens res)
                          (/ (or (:wall-ms res) 0) 1000.0)
-                         (some-> (:mtp res) ((fn [m] (format "%d/%d" (:accepted m) (:drafted m)))))))
+                         (some-> (:mtp res) ((fn [m] (format "%.1ftok/cyc" (:tok-per-cycle m)))))))
         (flush)))))
 
 (let [[cmd & args] *command-line-args*
