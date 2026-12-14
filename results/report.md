@@ -302,6 +302,64 @@ first failure by cause:
 Bit operations, the case that motivated the discussion, appear in only 8 of the 42 valid specs
 (7 of them wrong).
 
+## Coder writes the tests (T3, T4), long forms
+
+Run 2026-12-14 on 8124, 12 long-form tasks × 4 samples per variant (`results/runs-t34.edn`,
+strict scores in `results/strict-t34.edn`). In both variants the spec writer first writes
+acceptance criteria in prose and never sees code.
+
+- **T4, contract first:** before any code, the coder proposes a signature and
+  `[expression expected]` examples. The spec writer reviews them (with each example's result on
+  the current code) and approves or asks for changes, up to 3 rounds. The harness turns the
+  approved examples into tests the coder cannot change; implementation and disputes then work as
+  in T2.
+- **T3, review after:** the coder writes code and tests together until green, up to 4 rounds; the
+  spec writer then reviews only the tests and their output on the current code, and approves or
+  asks for changes.
+- Not built yet: the mutation check on the coder's tests (T3), and extra coder tests on top of
+  the contract (T4).
+
+| variant | returned | false accepts | returned nothing, code was correct | strict overall | out tokens | wall s |
+| ------- | -------- | ------------- | ---------------------------------- | -------------- | ---------- | ------ |
+| A       | –        | –             | –                                  | 32             | 693        | 2.8    |
+| T2      | 12       | 0             | 10                                 | 22             | 4,839      | 32.4   |
+| T3      | 15       | 0             | 27                                 | 42             | 8,843      | 57.6   |
+| T4      | 14       | 0             | 6                                  | 20             | 4,864      | 37.2   |
+
+"Strict overall" counts the final code whether or not the variant returned it; "false accepts"
+are returned edits that fail the strict judge.
+
+- **No false accepts in any variant.** The separation question cannot be decided on this data:
+  T2, T3 and T4 never returned wrong code (12, 15 and 14 returned edits).
+- **T4 reviews were real, not rubber stamps:** 65 reviews, 26 approvals. Requests for changes
+  named concrete errors: a wrong boundary value (cedn-10, `"1.0E21"`), a call to an arity that
+  does not exist yet (uuid-07), an invalid Java call (uuid-06). Still, 10 of the 26 approved
+  contracts fail on the reference solution. Those did not get through: the coder could not
+  satisfy them (11 abstains at the edit step; 13 disputes, 3 changes).
+- **T4 mostly stops before any code:** 21 of 48 abstain without an approved contract. About a
+  third of those are format errors in the examples (unbalanced, not a pair, unresolved symbols),
+  the rest are review rounds that ran out.
+- **T3 writes the best code of all variants (42/48 strict), but its own tests throw most of it
+  away:** 27 abstains had correct code. Causes: its tests fail on its own code (14), suite
+  conflicts (6), and tests that do not parse or lint (9; long test sections with unbalanced
+  parentheses, `#?` in a `.clj` test file, an invalid keyword). Writing criteria and tests
+  alongside the code seems to improve the code itself (42 vs A's 32), though this is one run.
+- **The spec writer approved 15 of 28 T3 test reviews**; 2 runs ended on a rejected review.
+- Speed numbers are rough again: thermal heavy/throttled for 80 of 82 logged minutes
+  (`results/thermal-t34.tsv`).
+
+### Conclusions
+
+- Keeping the spec writer away from code costs nothing in precision: every returned edit in T2,
+  T3 and T4 was correct. The separation keeps everyone honest, as intended; this run had no
+  cheating to catch, so it cannot show how much the separation itself contributes.
+- The limit is coverage, and the cause is test-writing mechanics more than test logic: tests
+  and examples that do not parse, call things that do not exist yet, or have wrong values.
+  T3's 42/48 correct code against 15 returned shows how much is lost there.
+- Most promising next step: keep T3's code path and repair its tests mechanically (clj-kondo
+  repair rounds on the test section, as R2 does for refactors), and give T4 the same repair
+  loop on the examples before they reach the spec writer.
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -348,6 +406,9 @@ Bit operations, the case that motivated the discussion, appear in only 8 of the 
   tests the coder cannot change; the coder then adds its own tests and writes the code. A
   contract value that later proves wrong needs the spec writer's re-approval. Run T3 and T4
   side by side (~300–450 requests on 8124)?
+  → Run 2026-12-14, see "Coder writes the tests (T3, T4)" and Decisions.
+- T3/T4 next step: add clj-kondo repair rounds for the coder's tests (T3) and contract examples
+  (T4), so syntax slips stop discarding correct code? ~100–200 requests on 8124.
 
 ## Decisions
 
@@ -356,3 +417,5 @@ Bit operations, the case that motivated the discussion, appear in only 8 of the 
 - 2026-12-13: Test revisions go through a separate spec writer (T2): it writes the contract and
   tests and updates deliberately changed tests up front; the coder can only dispute, and a fresh
   spec writer judges disputes without seeing the coder's code.
+- 2026-12-14: Built and ran T3 and T4 (Frank: spec writer gives criteria, coder writes tests,
+  spec writer judges tests rather than code). No false accepts in either; coverage stays near 30%.

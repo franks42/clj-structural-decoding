@@ -1,0 +1,96 @@
+T4 cedn-02 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-02 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-02 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-02 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-06 0 hidden nil -> {}
+T4 cedn-06 1 hidden nil -> {}
+T4 cedn-06 2 hidden nil -> {}
+T4 cedn-06 3 hidden nil -> {}
+T4 cedn-07 0 hidden true -> {:hidden-pass? true, :suite-ok? false, :lint-ok? true, :strict-pass? false}
+T4 cedn-07 1 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T4 cedn-07 2 hidden nil -> {}
+T4 cedn-07 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-08 0 hidden nil -> {}
+T4 cedn-08 1 hidden nil -> {}
+T4 cedn-08 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-08 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-09 0 hidden nil -> {}
+T4 cedn-09 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-09 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-09 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-10 0 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T4 cedn-10 1 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T4 cedn-10 2 hidden nil -> {}
+T4 cedn-10 3 hidden nil -> {}
+T4 cedn-11 0 hidden nil -> {}
+T4 cedn-11 1 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T4 cedn-11 2 hidden nil -> {}
+T4 cedn-11 3 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T4 cedn-14 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-14 1 hidden nil -> {}
+T4 cedn-14 2 hidden nil -> {}
+T4 cedn-14 3 hidden nil -> {}
+T4 cedn-20 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-20 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-20 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 cedn-20 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 uuid-04 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 uuid-04 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 uuid-04 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 uuid-04 3 hidden nil -> {}
+T4 uuid-06 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 uuid-06 1 hidden nil -> {}
+T4 uuid-06 2 hidden nil -> {}
+T4 uuid-06 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T4 uuid-07 0 hidden nil -> {}
+T4 uuid-07 1 hidden nil -> {}
+T4 uuid-07 2 hidden nil -> {}
+T4 uuid-07 3 hidden nil -> {}
+T3 cedn-02 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-02 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-02 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-02 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-06 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-06 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-06 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-06 3 hidden false -> {:hidden-pass? false, :suite-ok? false, :lint-ok? false, :strict-pass? false}
+T3 cedn-07 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-07 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-07 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-07 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-08 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-08 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-08 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-08 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-09 0 hidden nil -> {:hidden-pass? false, :suite-ok? false, :lint-ok? false, :strict-pass? false}
+T3 cedn-09 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-09 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-09 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-10 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-10 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-10 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-10 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-11 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-11 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-11 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-11 3 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T3 cedn-14 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-14 1 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T3 cedn-14 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-14 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-20 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-20 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-20 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 cedn-20 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-04 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-04 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-04 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-04 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-06 0 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-06 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-06 2 hidden false -> {:hidden-pass? false, :suite-ok? false, :lint-ok? false, :strict-pass? false}
+T3 uuid-06 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-07 0 hidden false -> {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+T3 uuid-07 1 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-07 2 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+T3 uuid-07 3 hidden true -> {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
