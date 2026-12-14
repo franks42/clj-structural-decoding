@@ -37,7 +37,8 @@ lower than the handoff's Qwen3 numbers.
 
 ## Real code (uuidv7.cljc, canonical-edn, signet — 89 .clj/.cljc/.cljs/.edn files)
 
-- 322,010 tokens canonical → 339,819 split (**+5.5%** over whole files, incl. strings/docstrings/EDN)
+- 322,010 tokens canonical → ~~339,819 split (+5.5%)~~ 346,327 split (**+7.6%** over whole files,
+  incl. strings/docstrings/EDN). Corrected after the split-regex fix described in `phase2.md`.
 - 48,387 delimiter-bearing tokens, **43.1% merged**; 8,130 are pure delimiter runs
 - Top merges: `))` 2503, `)))` 1552, ` (:` 1345, `"]` 1333, ` {:` 1235, ` (=` 963, `(def` 917,
   `))))` 899, `)]` 762, `")` 603
