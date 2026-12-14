@@ -21,7 +21,11 @@ pat_str = read_pat_str(model_dir / "tokenization_qwen4.py")
 ranks = load_tiktoken_bpe(str(model_dir / "tiktoken.model"))  # base tokens only: specials excluded by construction
 enc = tiktoken.Encoding(name="qwen4", pat_str=pat_str, mergeable_ranks=ranks, special_tokens={})
 SPLIT = r" ?[()\[\]{}]"
-enc_split = tiktoken.Encoding(name="qwen4-split", pat_str=SPLIT + "|" + pat_str,
+# split = prepend the delimiter alternative AND drop delimiters from the punctuation clause;
+# prepend alone leaks merges that start on a non-delimiter char ("] , #( , .) ...)
+PUNCT_OLD, PUNCT_NEW = r" ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*", r" ?[^\s\p{L}\p{M}\p{N}()\[\]{}]+[\r\n]*"
+assert PUNCT_OLD in pat_str
+enc_split = tiktoken.Encoding(name="qwen4-split", pat_str=SPLIT + "|" + pat_str.replace(PUNCT_OLD, PUNCT_NEW),
                               mergeable_ranks=ranks, special_tokens={})
 
 D = set("()[]{}")
@@ -45,6 +49,7 @@ print("allowed single-delimiter tokens present:",
 print("longest bare runs:", [s_of(i) for i in sorted(bare, key=lambda i: -len(s_of(i)))[:15]])
 print("sample merged (mixed) tokens:", [s_of(i) for i in merged if i not in set(pure)][:40])
 
+extra = '(f ["a" "b"] #(inc %) #{1} @(atom {}) x.) (:k m)'
 formatted = ('(defn handler [{:keys [db params] :as req}]\n'
              '  (let [user (q/find-user db (:email params))]\n'
              '    {:status 200 :body (select-keys user [:id :name])}))')
@@ -67,5 +72,7 @@ for name, s in [("formatted", formatted), ("one line", one_line), ("minimal", mi
     print(f"| {name:<9} | {len(a):>9} | {len(b):>12} |")
 
 # with the split regex, can any merged token still be produced on the sample? (should be none)
-left = [s_of(i) for i in enc_split.encode_ordinary(formatted) if i in set(merged)]
-print("\nmerged tokens surviving split on sample:", left)
+left = [s_of(i) for t in (formatted, extra) for i in enc_split.encode_ordinary(t) if i in set(merged)]
+print("split tokenization (extra):", [s_of(i) for i in enc_split.encode_ordinary(extra)])
+print("\nmerged tokens surviving split on samples:", left)
+assert not left

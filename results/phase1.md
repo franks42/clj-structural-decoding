@@ -72,3 +72,9 @@ stop. Continue to Phase 2 with the changes below.
   2026-12-07), **not** `909f3e61`, and it has no `logit_bias` (see `env.md`). Items 2–3 above
   assumed `909f3e61`. For variant B: run the experiment on a `909f3e61` server, drop B, or
   rebase `fix-5969` onto main ≥ #6285?
+
+## Decisions
+
+- 2026-12-13: Run all variants on a `909f3e61` server (PR #6108 head on main `5872dbca`), because it has `logit_bias` plus the think-tag fixes.
+- 2026-12-13: Keep `trust_remote_code` on for the clone, because the Qwen4 tokenizer is remote code and won't load without it.
+- 2026-12-13: MTP only, no DFlash2. That keeps the comparison to one speculative decoding path.

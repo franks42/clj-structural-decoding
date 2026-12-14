@@ -14,5 +14,6 @@ split tokenization (formatted):
 | formatted |        49 |           59 |
 | one line  |        45 |           55 |
 | minimal   |        42 |           55 |
+split tokenization (extra): ['(', 'f', ' [', '"a', '"', ' "', 'b', '"', ']', ' #', '(', 'inc', ' %', ')', ' #', '{', '1', '}', ' @', '(', 'atom', ' {', '}', ')', ' x', '.', ')', ' (', ':k', ' m', ')']
 
-merged tokens surviving split on sample: []
+merged tokens surviving split on samples: []
