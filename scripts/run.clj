@@ -61,7 +61,11 @@
    "T3K" {:model orig :t3 true :repair 2}
    "T4K" {:model orig :t4 true :repair 2}
    ;; code first, tests after: recorded behavior reviewed against the criteria (see run-t5)
-   "T5" {:model orig :t5 true :repair 2}))
+   "T5" {:model orig :t5 true :repair 2}
+   ;; T5 + old vs new on inputs the spec writer generates before the code exists (option 2)
+   "T5D" {:model orig :t5 true :repair 2 :diff true}
+   ;; T5 + the spec writer predicts each example's result before seeing it (option 3)
+   "T5P" {:model orig :t5 true :repair 2 :predict true}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -1513,12 +1517,108 @@
        "by a numbered list of problems: the example, criterion or test, what is wrong, and what the result "
        "should be. No other prose."))
 
-(defn run-t5 [task temp & [repair]]
+;; --- T5 options: old vs new on generated inputs (:diff), blind prediction before the reveal (:predict)
+
+(def diff-out "t5-diff-out.edn")
+
+(defn diff-test-str [call inputs]
+  (str "(deftest diff-run\n  (let [f " call "\n        ins (vec (take 300 " inputs "))\n"
+       "        res (mapv (fn [in] (try (pr-str (f in)) (catch Throwable e (str \"throws \" (or (some-> (ex-data e) pr-str) (str (.getName (class e)) \": \" (ex-message e))))))) ins)]\n"
+       "    (spit \"" diff-out "\" (pr-str {:inputs (mapv pr-str ins) :results res}))\n    (is true)))"))
+
+(defn diff-run
+  "Run the generated inputs through form-str (nil = current code). {:inputs [str] :results [str]} or {:error str}."
+  [task form-str gen]
+  (let [f (str work-dir "/" (:repo task) "/" diff-out)
+        _ (fs/delete-if-exists f)
+        run (tdd-run task form-str (diff-test-str (:call gen) (:inputs gen)))]
+    (if (and (:loads? run) (fs/exists? f))
+      (try (edn/read-string (slurp f)) (catch Exception ex {:error (ex-message ex)}))
+      {:error (short-paths task (str (or (:error run) (:out run) "no output")))})))
+
+(defn diff-gen-prompt [task]
+  (str "You are the specification writer for a change to a Clojure function. Before any code is written, "
+       "write inputs for a regression comparison: the harness runs the old and the new version of the "
+       "function on every input and lists the inputs whose result changed. Include inputs the instruction "
+       "should change and many that it should not: all relevant types, boundaries, nil, empty values. Reply "
+       "in exactly two sections:\n\n"
+       ";; == CALL\n"
+       "A Clojure function of one argument that calls the changed function with that input, e.g. "
+       "(fn [[a b]] (f a b)). Call private functions through their var, e.g. (#'" (target-ns task) "/some-fn args).\n\n"
+       ";; == INPUTS\n"
+       "One Clojure expression that returns a collection of 50 to 300 inputs, e.g. (for [a [...] b [...]] [a b]).\n\n"
+       "They run in this namespace:\n" (tdd-ns-form task) "\nNo prose, no Markdown code fences."))
+
+(defn write-diff-gen [task form criteria temp repair]
+  (let [ok (atom nil)
+        g (fix-loop [{:role "system" :content (diff-gen-prompt task)}
+                     {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)
+                                                                "\n\nYour acceptance criteria:\n" criteria))}]
+                    temp 1
+                    (fn [reply]
+                      (let [{call "CALL" inputs "INPUTS"} (split-sections reply)]
+                        (if (or (str/blank? call) (str/blank? inputs))
+                          "Your reply must have the two sections ;; == CALL and ;; == INPUTS."
+                          (let [gen {:call call :inputs inputs}
+                                lint (->> (kondo-errors (str (tdd-ns-form task) "\n\n" (diff-test-str call inputs))
+                                                        (str dev-dir "/" (:repo task) "/" tdd-file))
+                                          (remove #(= :unresolved-namespace (:type %))))]
+                            (if (seq lint)
+                              (str "clj-kondo reports errors in your sections:\n" (str/join "\n" (map #(str "- " (:message %)) lint)))
+                              (let [r (diff-run task nil gen)]
+                                (cond
+                                  (:error r) (str "Running your inputs on the current code fails: " (subs (:error r) 0 (min 600 (count (:error r)))))
+                                  (< (count (:inputs r)) 20) (str "Only " (count (:inputs r)) " inputs; write at least 50.")
+                                  :else (do (reset! ok (assoc gen :old r)) nil))))))))
+                    "Reply with the complete corrected two sections."
+                    {:repair repair :repair-request "Fix only these errors and change nothing else. Reply with the complete two sections."})]
+    {:gen (when-not (:problem g) @ok) :tokens (:tokens g) :wall-ms (:wall-ms g)
+     :problem (some-> (:problem g) str (subs 0 (min 300 (count (str (:problem g))))))}))
+
+(defn diff-report [task code gen]
+  (let [new (diff-run task code gen)
+        old (:old gen)
+        cut #(let [s (str %)] (if (> (count s) 160) (str (subs s 0 160) "…") s))]
+    (if (:error new)
+      {:text (str "Regression comparison: running the inputs on the new code fails: " (cut (:error new))) :n (count (:inputs old)) :changed nil}
+      (let [idx (filter #(not= (get (:results old) %) (get (:results new) %)) (range (count (:inputs old))))]
+        {:n (count (:inputs old)) :changed (count idx)
+         :text (str "Regression comparison on " (count (:inputs old)) " inputs that you wrote before the code existed: "
+                    (count idx) " changed result."
+                    (when (seq idx)
+                      (str "\n" (str/join "\n" (for [i (take 20 idx)]
+                                                 (str "- input " (cut (get (:inputs old) i)) "\n    old: " (cut (get (:results old) i))
+                                                      "\n    new: " (cut (get (:results new) i)))))
+                           (when (> (count idx) 20) (str "\n(" (- (count idx) 20) " more not shown)")))))}))))
+
+(defn predict-results
+  "Blind prediction: the spec writer predicts each example's result on the new code. {i str}."
+  [task form criteria es temp]
+  (let [res (call-model {:model orig :temperature temp :max_tokens 2500
+                         :chat_template_kwargs {:enable_thinking false}
+                         :messages [{:role "system" :content
+                                     (str "You are the specification writer for a change to a Clojure function; you wrote the "
+                                          "acceptance criteria. The coder chose example calls. Before you see any results, predict "
+                                          "what each call returns once the instruction is implemented correctly. Reply with one "
+                                          "line per example: <number>: <the value as Clojure would print it, or throws>. No other prose.")}
+                                    {:role "user" :content (user-msg task (str "Form (old code):\n" form "\n\nInstruction: " (:instruction task)
+                                                                               "\n\nYour acceptance criteria:\n" criteria "\n\nExamples:\n"
+                                                                               (str/join "\n" (map-indexed (fn [i e] (str (inc i) ": " (:expr e))) es))))}]})
+        preds (into {} (for [[_ n v] (re-seq #"(?m)^\s*(\d+)\s*[:.)]\s*(.*)$" (str (:content res)))] [(parse-long n) (str/trim v)]))]
+    {:preds preds :tokens (or (:completion-tokens res) 0) :wall-ms (or (:wall-ms res) 0)}))
+
+(defn same-print? [a b]
+  (let [norm #(-> (str %) str/trim (str/replace #"\s+" " ") (str/replace #"^\"(.*)\"$" "$1"))]
+    (= (norm a) (norm b))))
+
+(defn run-t5 [task temp & [repair cfg]]
   (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
         form (z/string (find-target src (:var task)))
         rel (related-tests task)
         cr (write-criteria task form rel temp)
         criteria (:content cr)
+        dg (when (:diff cfg) (write-diff-gen task form criteria temp repair))
+        gen (:gen dg)
         code-base [{:role "system" :content system-prompt}
                    {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)
                                                               "\n\nAcceptance criteria (from the specification writer):\n" criteria))}]
@@ -1533,13 +1633,16 @@
                              (when-not (:loads? o)
                                {:kind :load :text (str "Loading the code fails: " (short-paths task (:error o)))})))))
         opts {:repair repair :repair-request "Fix only these errors and change nothing else. Reply with the complete form."}]
-    (loop [msgs code-base k 0 steps [] prev-examples nil]
+    (merge
+     (when dg {:dg-tokens (:tokens dg) :dg-wall-ms (:wall-ms dg) :diff-gen-ok? (some? gen) :diff-gen-problem (:problem dg)
+               :diff-gen (when gen (select-keys gen [:call :inputs])) :diff-gen-n (some-> gen :old :inputs count)})
+     (loop [msgs code-base k 0 steps [] prev-examples nil]
       (let [c (fix-loop msgs temp 2 code-problem "Reply with the complete corrected form." opts)
             code (:content c)
             step {:code-rounds (:rounds c) :code-repair (:repair-rounds c) :code-tokens (:tokens c) :code-wall-ms (:wall-ms c)}]
         (if (:problem c)
           (let [steps (conj steps step)]
-            {:criteria criteria :content code :returned? false :abstain :code-does-not-load :steps steps})
+            {:criteria criteria :content code :returned? false :abstain :code-lint-or-load :steps steps})
           (let [ex (fix-loop [{:role "system" :content (t5-examples-prompt task)}
                               {:role "user" :content (user-msg task (str "Your changed form:\n" code
                                                                          "\n\nInstruction: " (:instruction task)
@@ -1569,24 +1672,42 @@
                     new (observe task code es)
                     suite (behavior task code)
                     fails (new-failures task (:test-out suite))
+                    pr (when (:predict cfg) (predict-results task form criteria es temp))
+                    n-mismatch (atom 0)
                     table (str/join "\n\n"
-                                    (for [[i e] (map-indexed vector es) :let [j (inc i)]]
+                                    (for [[i e] (map-indexed vector es) :let [j (inc i)
+                                                                               nv (if (:loads? new) (get-in new [:results j]) (str "(does not run: " (:error new) ")"))
+                                                                               pv (get-in pr [:preds j])]]
                                       (str "Example " j " (criterion " (:crit e) "): " (:expr e)
+                                           (when pr (str "\n  you predicted: " (or pv "(no prediction)")))
                                            "\n  old code: " (if (:loads? old) (get-in old [:results j]) "(does not run)")
-                                           "\n  new code: " (if (:loads? new) (get-in new [:results j]) (str "(does not run: " (:error new) ")")))))
+                                           "\n  new code: " nv
+                                           (when (and pr pv (not (same-print? pv nv)))
+                                             (swap! n-mismatch inc)
+                                             "   <- differs from your prediction"))))
+                    dr (when gen (diff-report task code gen))
                     res (call-model {:model orig :temperature temp :max_tokens 1500
                                      :chat_template_kwargs {:enable_thinking false}
-                                     :messages [{:role "system" :content t5-review-prompt}
+                                     :messages [{:role "system" :content (str t5-review-prompt
+                                                                              (when pr (str "\nFor every result marked as differing from your prediction, decide "
+                                                                                            "whether your prediction or the new code is right; if the code is wrong, "
+                                                                                            "it is a problem."))
+                                                                              (when gen (str "\nThe regression comparison lists inputs whose result changed: every "
+                                                                                             "change must be one the instruction asks for; any other change is a regression.")))}
                                                 {:role "user" :content (user-msg task (str "Form (old code):\n" form
                                                                                            "\n\nInstruction: " (:instruction task)
                                                                                            "\n\nYour acceptance criteria:\n" criteria
                                                                                            "\n\nExamples and results:\n" table
                                                                                            "\n\nExisting repository tests that fail after the change:\n"
-                                                                                           (if (str/blank? fails) "(none)" fails)))}]})
+                                                                                           (if (str/blank? fails) "(none)" fails)
+                                                                                           (when dr (str "\n\n" (:text dr)))))}]})
                     reply (str/trim (str (:content res)))
                     approve? (boolean (re-find #"^APPROVE\b" reply))
                     step (merge step {:n-examples (count es) :approve? approve? :review (subs reply 0 (min 800 (count reply)))
                                       :n-new-suite-failures (count (re-seq #"(?m)^(?:FAIL|ERROR) in " (or fails "")))
+                                      :n-mismatch (when pr @n-mismatch) :n-predicted (when pr (count (:preds pr)))
+                                      :predict-tokens (:tokens pr) :predict-wall-ms (:wall-ms pr)
+                                      :diff-n (:n dr) :diff-changed (:changed dr)
                                       :review-tokens (or (:completion-tokens res) 0) :review-wall-ms (or (:wall-ms res) 0)})
                     steps (conj steps step)]
                 (cond
@@ -1597,10 +1718,10 @@
                                      {:role "user" :content (str "The specification writer checked the behavior of your code "
                                                                  "(not the code itself) and asks for changes:\n" reply
                                                                  "\n\nReply with the complete corrected form.")})
-                               (inc k) steps (:content ex)))))))))))
+                               (inc k) steps (:content ex))))))))))))
 
-(defn run-t5* [task temp repair]
-  (let [r (run-t5 task temp repair)
+(defn run-t5* [task temp repair & [cfg]]
+  (let [r (run-t5 task temp repair cfg)
         an (analyze (or (:content r) "") (:var task))
         hidden (when (:parses? an) (run-check task (:form-str an)))
         steps (:steps r)
@@ -1609,8 +1730,8 @@
            {:steps (mapv #(dissoc % :review) steps) :reviews (mapv :review steps)
             :n-reviews (count (keep :review steps)) :n-approvals (count (filter :approve? steps))
             :related-tests (mapv :name (related-tests task))
-            :completion-tokens (+ (sum :code-tokens) (sum :ex-tokens) (sum :review-tokens))
-            :wall-ms (+ (sum :code-wall-ms) (sum :ex-wall-ms) (sum :review-wall-ms))}
+            :completion-tokens (+ (sum :code-tokens) (sum :ex-tokens) (sum :review-tokens) (sum :predict-tokens) (or (:dg-tokens r) 0))
+            :wall-ms (+ (sum :code-wall-ms) (sum :ex-wall-ms) (sum :review-wall-ms) (sum :predict-wall-ms) (or (:dg-wall-ms r) 0))}
            (select-keys hidden [:evals? :check-pass? :asserts :tests])
            (when-let [x (:error hidden)] {:check-error x}))))
 
@@ -1725,7 +1846,7 @@
                            (:t2 cfg) (run-t2 t temp)
                            (:t3 cfg) (run-t3 t temp (:repair cfg))
                            (:t4 cfg) (run-t4 t temp (:repair cfg))
-                           (:t5 cfg) (run-t5* t temp (:repair cfg))
+                           (:t5 cfg) (run-t5* t temp (:repair cfg) cfg)
                            :else (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
             an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (not (:t3 cfg)) (not (:t4 cfg)) (not (:t5 cfg)) (:content res)) (analyze (:content res) (:var t)))
