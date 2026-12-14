@@ -451,6 +451,28 @@ examples, load errors) and do not count against the logic rounds.
   input → output table against the criteria (never the code) and sends it back with reasons, or
   approves. Measures the reviewer alone, since the tests no longer catch anything by themselves.
   ~150–250 requests on 8124?
+  → Running 2026-12-14. As built: the coder's loop checks clj-kondo and loading only; existing
+  repo tests that fail after the change go to the reviewer, who decides "deliberate change" or
+  "regression".
+- Options not tried yet (2026-12-14), for tests that check conformance to the requirements
+  before, during or after coding. Which are worth a run?
+  - **Properties instead of values:** the spec writer states requirements as properties
+    (round-trip, ordering, invariants, "default equals explicit 7"), checked with test.check on
+    generated inputs. Avoids hand-computed values, the second-biggest cause of wrong tests.
+  - **Old vs new on generated inputs:** for behavior the instruction does not change, compare the
+    old and new code on many generated inputs. Mechanical, nobody writes expected values.
+  - **Blind prediction before the reveal:** the reviewer predicts the results for the example
+    inputs first, then sees the recorded ones; disagreements get a closer look. Counters rubber
+    stamping in T5.
+  - **Several implementations vote:** run 3–4 independent code samples on the same examples;
+    inputs where they disagree go to the reviewer.
+  - **Back-translation:** a separate model describes in prose what the new code does; the spec
+    writer compares that description with the criteria, still without seeing code.
+  - **Thinking on for the spec writer and reviewer:** all runs so far had thinking off; working
+    out expected values is where reasoning should help most.
+  - **Mutation check on the coder's tests** (T3, proposed earlier, not built).
+  - **Keep approved T5 tables as regression tests:** once approved, the recorded results become
+    tests for the next change.
 
 ## Decisions
 
