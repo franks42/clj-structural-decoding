@@ -207,6 +207,19 @@
        ")\n"
        "(println \"RESULT\" (pr-str @__res))\n"))
 
+(defn in-reader-cond?
+  "Is the target form a branch of a reader conditional, like #?(:clj (defn- f ...))?"
+  [src var-name]
+  (= :reader-macro (some-> (find-target src var-name) z/up z/up z/tag)))
+
+(defn wrap-group
+  "Several forms cannot share one reader-conditional branch: wrap them in (do ...) there."
+  [src var-name text]
+  (if (and (in-reader-cond? src var-name)
+           (< 1 (count (try (non-ws (rp/parse-string-all text)) (catch Exception _ [nil nil])))))
+    (str "(do\n" text ")")
+    text))
+
 (defn run-check
   "Splice form-str in place of the task's target form (nil = keep original), run the check."
   [{:keys [repo file var check]} form-str]
@@ -215,7 +228,7 @@
         pristine (slurp (str dev-dir "/" repo "/" file))]
     (try
       (let [src (if form-str
-                  (z/root-string (z/replace (find-target pristine var) (rp/parse-string-all form-str)))
+                  (z/root-string (z/replace (find-target pristine var) (rp/parse-string-all (wrap-group pristine var form-str))))
                   pristine)]
         (spit path src)
         (let [script (str dir "/__check.clj")
@@ -486,9 +499,11 @@
   [task text]
   (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
         form (z/string (find-target src (:var task)))
-        i (str/index-of src form)]
-    {:src (str (subs src 0 i) text (subs src (+ i (count form))))
-     :offset-line (count (filter #(= \newline %) (subs src 0 i)))}))
+        i (str/index-of src form)
+        wrapped (wrap-group src (:var task) text)]
+    {:src (str (subs src 0 i) wrapped (subs src (+ i (count form))))
+     :offset-line (+ (count (filter #(= \newline %) (subs src 0 i)))
+                     (if (= wrapped text) 0 1))}))
 
 (def baseline-kondo
   (memoize (fn [task] (set (map (juxt :type :message)
@@ -533,17 +548,21 @@
   (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
         form (z/string (find-target src (:var task)))
         temp (:temperature r)
-        msgs [{:role "system" :content refactor-prompt}
-              {:role "user" :content (user-msg task (str "Form:\n" form))}]]
-    (loop [content (:refactor-content r) msgs msgs round 0 rounds [] tokens (:refactor-tokens r) wall (:refactor-wall-ms r)]
+        ;; Each repair request is: original request + the latest attempt + its problems.
+        ;; Earlier failed attempts and their feedback are dropped, so the prompt does not grow
+        ;; and the shared prefix (system + original form) stays in the prefix cache.
+        base-msgs [{:role "system" :content refactor-prompt}
+                   {:role "user" :content (user-msg task (str "Form:\n" form))}]]
+    (loop [content (:refactor-content r) round 0 rounds [] tokens (:refactor-tokens r) wall (:refactor-wall-ms r)]
       (let [s (strip-fences content)
             prob (refactor-problems task s)]
         (if (and prob (< round max-rounds))
-          (let [msgs (conj msgs {:role "assistant" :content content}
+          (let [msgs (conj base-msgs {:role "assistant" :content content}
                            {:role "user" :content (str (:text prob) "\n\nReply with the complete corrected group of forms, helpers first, " (:var task) " last.")})
                 res (call-model {:model orig :temperature temp :max_tokens 4096
                                  :chat_template_kwargs {:enable_thinking false} :messages msgs})]
-            (recur (:content res) msgs (inc round) (conj rounds {:problem (:kind prob) :tokens (:completion-tokens res)})
+            (recur (:content res) (inc round) (conj rounds {:problem (:kind prob) :tokens (:completion-tokens res)
+                                                           :prompt-tokens (:prompt-tokens res) :cached-tokens (:cached-tokens res)})
                    (+ tokens (or (:completion-tokens res) 0)) (+ wall (or (:wall-ms res) 0))))
           (let [group (when-not prob (group-forms s))
                 base {:repair-rounds (count rounds) :repairs rounds :refactor-ok? (nil? prob)
