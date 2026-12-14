@@ -1467,30 +1467,32 @@
             (vec (for [nd nodes :let [[c ex] (non-ws nd)]] {:crit (n/string c) :expr (n/string ex)})))))
     (catch Exception ex (str "Your reply does not parse: " (ex-message ex)))))
 
-(defn observe-tests [examples]
-  (str/join "\n\n" (for [[i e] (map-indexed vector examples)]
-                     (str (format "(deftest obs-%02d\n  (is (= " (inc i)) observe-marker "\n         " (:expr e) ")))"))))
+(def obs-out "t5-obs-out.edn")
+
+(defn observe-tests
+  "One deftest that runs every example in its own try and writes the printed results to a file
+  (clojure.test output is capped, so results are not read from it)."
+  [examples]
+  (str "(deftest observe-run\n"
+       "  (let [run (fn [f] (try (pr-str (f))\n"
+       "                         (catch Throwable e (str \"throws \" (.getName (class e)) \": \" (ex-message e)\n"
+       "                                                 (some->> (ex-data e) pr-str (str \" \"))))))]\n"
+       "    (spit \"" obs-out "\" (pr-str [" (str/join "\n" (map #(str "(run (fn [] " (:expr %) "))") examples)) "]))\n"
+       "    (is true)))"))
 
 (defn observe
   "Run the examples against form-str (nil = current code). Returns {:loads? :error :results {i str}}."
   [task form-str examples]
-  (let [run (tdd-run task form-str (observe-tests examples))
-        chunks (->> (str/split (or (:out run) "") #"\n\n(?=(?:FAIL|ERROR) in )")
-                    (keep (fn [c] (when-let [[_ kind nm] (re-find #"^(FAIL|ERROR) in \(obs-(\d+)\)" c)] [(parse-long nm) [kind c]])))
-                    (reduce (fn [m [k v]] (update m k #(or % v))) {}))
-        show (fn [[kind c]]
-               (let [a (second (re-find #"(?s)actual: (.*)" c))
-                     a (str/trim (first (str/split (or a "") #"\n\nRan \d+ tests")))]
-                 (if (= kind "FAIL")
-                   (let [v (second (re-find (re-pattern (str "(?s)^\\(not \\(= " observe-marker " (.*)\\)\\)$")) a))]
-                     (or v a))
-                   (str "throws " (first (str/split-lines a))
-                        (when-let [d (second (str/split-lines a))] (when (str/starts-with? d "{") (str " " d)))))))]
-    {:loads? (:loads? run) :error (short-paths task (:error run))
-     :results (into {} (for [i (range 1 (inc (count examples)))]
-                         [i (if-let [c (get chunks i)]
-                              (let [s (short-paths task (show c))] (subs s 0 (min 400 (count s))))
-                              (str "returns " observe-marker))]))}))
+  (let [f (str work-dir "/" (:repo task) "/" obs-out)
+        _ (fs/delete-if-exists f)
+        run (tdd-run task form-str (observe-tests examples))
+        rs (when (fs/exists? f) (try (edn/read-string (slurp f)) (catch Exception _ nil)))]
+    (if (and (:loads? run) (vector? rs) (= (count rs) (count examples)))
+      {:loads? true
+       :results (into {} (for [[i r] (map-indexed vector rs)]
+                           [(inc i) (let [s (short-paths task r)] (if (> (count s) 400) (str (subs s 0 400) "…") s))]))}
+      {:loads? false :error (let [e (short-paths task (str (or (:error run) (:out run) "no results written")))]
+                              (subs e 0 (min 600 (count e))))})))
 
 (defn t5-examples-prompt [task]
   (str "You have changed a Clojure function. Now show its behavior to the specification writer, who "
@@ -1578,7 +1580,11 @@
 (defn diff-report [task code gen]
   (let [new (diff-run task code gen)
         old (:old gen)
-        cut #(let [s (str %)] (if (> (count s) 160) (str (subs s 0 160) "…") s))]
+        cut #(let [s (str %)] (if (> (count s) 160) (str (subs s 0 160) "…") s))
+        ;; identity hashes in #object prints differ between runs; compare without them
+        norm (fn [r] (mapv #(str/replace (str %) #"(#object\[\S+) 0x[0-9a-f]+ " "$1 ") r))
+        old (update old :results norm)
+        new (if (:error new) new (update new :results norm))]
     (if (:error new)
       {:text (str "Regression comparison: running the inputs on the new code fails: " (cut (:error new))) :n (count (:inputs old)) :changed nil}
       (let [idx (filter #(not= (get (:results old) %) (get (:results new) %)) (range (count (:inputs old))))]

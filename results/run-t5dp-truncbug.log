@@ -1,0 +1,3 @@
+T5D cedn-02    s0       parse=true  bal=true  eval=true  pass=true  tok=1648  16.6s mtp=null reviews=1/1 examples=[18] returned=true 
+T5D cedn-02    s1       parse=true  bal=true  eval=true  pass=true  tok=1621  14.9s mtp=null reviews=1/1 examples=[21] returned=true 
+T5D cedn-02    s2       parse=true  bal=true  eval=true  pass=true  tok=2371  20.3s mtp=null reviews=1/1 examples=[18] returned=true 
