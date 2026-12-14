@@ -445,6 +445,12 @@ examples, load errors) and do not count against the logic rounds.
 - T3/T4 next step: add clj-kondo repair rounds for the coder's tests (T3) and contract examples
   (T4), so syntax slips stop discarding correct code? ~100–200 requests on 8124.
   → Run 2026-12-14, see "With syntax repair rounds (T3K, T4K)".
+- T5 (Frank's proposal, 2026-12-14): code first, tests after. Spec writer gives criteria; the
+  coder iterates to working code (clj-kondo + repo suite); then it writes example calls for each
+  criterion and the harness records what the code actually returns; the spec writer reviews that
+  input → output table against the criteria (never the code) and sends it back with reasons, or
+  approves. Measures the reviewer alone, since the tests no longer catch anything by themselves.
+  ~150–250 requests on 8124?
 
 ## Decisions
 
