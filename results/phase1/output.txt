@@ -1,0 +1,18 @@
+vocab (base): 248044 | merged-delimiter tokens: 4275 | delimiter-only runs: 128 | of which without whitespace: 87
+logit_bias list: 128 of 128 delimiter-only runs
+allowed single-delimiter tokens present: [' (', ' )', ' [', ' ]', ' {', ' }', '(', ')', '[', ']', '{', '}']
+longest bare runs: [')((((', '())))', '()))', ')(((', '[][]', '))))', '())[', '((((', '()][', '}}{{', '()){', '])))', '())', '(()', '(((']
+sample merged (mixed) tokens: ['("', "('", ').', "']", "['", '($', '),', "')", '")', '].', '(f', '[i', '().', '],', '(s', '(t', '={', '["', '(self', ');', '(m', '(p', '(c', '"]', '(this', '(n', '(d', ' (!', '(),', '(int', '):', ' ($', '(new', "').", '").', '(b', '(i', '(e', '(x', '(&']
+
+canonical tokenization (formatted):
+['(def', 'n', ' handler', ' [{', ':', 'keys', ' [', 'db', ' params', ']', ' :', 'as', ' req', '}]', '\n', ' ', ' (', 'let', ' [', 'user', ' (', 'q', '/find', '-user', ' db', ' (:', 'email', ' params', '))]', '\n', '   ', ' {:', 'status', ' ', '2', '0', '0', ' :', 'body', ' (', 'select', '-keys', ' user', ' [:', 'id', ' :', 'name', '])', '}))']
+split tokenization (formatted):
+['(', 'def', 'n', ' handler', ' [', '{', ':', 'keys', ' [', 'db', ' params', ']', ' :', 'as', ' req', '}', ']', '\n', ' ', ' (', 'let', ' [', 'user', ' (', 'q', '/find', '-user', ' db', ' (', ':', 'email', ' params', ')', ')', ']', '\n', '   ', ' {', ':', 'status', ' ', '2', '0', '0', ' :', 'body', ' (', 'select', '-keys', ' user', ' [', ':id', ' :', 'name', ']', ')', '}', ')', ')']
+
+| format    | canonical | split-delims |
+| --------- | --------- | ------------ |
+| formatted |        49 |           59 |
+| one line  |        45 |           55 |
+| minimal   |        42 |           55 |
+
+merged tokens surviving split on sample: []
