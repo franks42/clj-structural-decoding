@@ -1073,6 +1073,55 @@
                (when-let [x (:error hidden)] {:check-error x}))))))
 
 ;; ---------------------------------------------------------------------------
+;; strict judge (no model calls): hidden check AND repo suite not worse than baseline AND no new
+;; clj-kondo errors (kondo lints .cljc for both platforms; the checks themselves only run :clj/:bb).
+
+(defn final-code
+  "The code a record would put in place of the target form, or nil."
+  [r r-by-key]
+  (let [group-of (fn [rec] (some-> (:refactor-content rec) strip-fences group-forms))]
+    (case (:variant r)
+      ("R" "R2") (if (:fallback r)
+                   (some-> (:content r) strip-fences)
+                   (let [g (group-of r) reply (some-> (:content r) strip-fences group-forms)]
+                     (when (and (seq g) (seq reply)) (group-str (merge-group g reply)))))
+      "R1" (let [src (r-by-key ["R" (:task r) (:sample r)])
+                 g (group-of src) reply (some-> (:content r) strip-fences group-forms)]
+             (when (and (seq g) (seq reply)) (group-str (merge-group g reply))))
+      (some-> (:content r) strip-fences))))
+
+(def ref-behavior (memoize (fn [task] (behavior task (reference-form task)))))
+
+(defn strict-judge [task code]
+  (let [{:keys [src]} (splice-text task code)
+        path (str dev-dir "/" (:repo task) "/" (:file task))
+        lint (remove #((baseline-kondo task) ((juxt :type :message) %)) (kondo-errors src path))
+        hidden (run-check task code)
+        ;; the bar is the reference solution: many instructions deliberately change tested behavior
+        base (:tests (ref-behavior task))
+        after (behavior task code)
+        bad (fn [t] (+ (:fail t 0) (:error t 0)))
+        suite-ok? (and (:evals? after) (<= (bad (:tests after)) (bad base)))]
+    {:hidden-pass? (boolean (:check-pass? hidden)) :suite-ok? (boolean suite-ok?) :lint-ok? (empty? lint)
+     :lint (mapv :message lint) :suite-after (:tests after)
+     :strict-pass? (boolean (and (:check-pass? hidden) suite-ok? (empty? lint)))}))
+
+(defn strict! [{:keys [in out]}]
+  ;; own scratch copy, so this can run next to a model run
+  (alter-var-root #'work-dir (constantly (str (fs/temp-dir) "/cljdelim-work-strict")))
+  (let [rs (->> (str/split-lines (slurp (str root "/" in))) (remove str/blank?) (map edn/read-string))
+        by-key (into {} (map (juxt (juxt :variant :task :sample) identity) rs))
+        tasks (into {} (map (juxt :id identity) (load-tasks)))
+        outf (str root "/" out)]
+    (spit outf "")
+    (doseq [r rs :let [t (tasks (:task r)) code (final-code r by-key)]]
+      (let [j (if (and t code) (try (strict-judge t code) (catch Exception ex {:error (ex-message ex)})) {:no-code true})
+            rec (merge (select-keys r [:variant :task :sample :check-pass? :returned?]) j)]
+        (spit outf (str (pr-str rec) "\n") :append true)
+        (println (:variant r) (name (:task r)) (:sample r) "hidden" (:check-pass? r) "->" (select-keys j [:hidden-pass? :suite-ok? :lint-ok? :strict-pass?]))
+        (flush)))))
+
+;; ---------------------------------------------------------------------------
 ;; commands
 
 (defn parse-args [args]
@@ -1170,6 +1219,7 @@
     "run" (run! opts)
     "run-r1" (run-r1! opts)
     "run-r2" (run-r2! opts)
+    "strict" (strict! opts)
     "show-prompt" (let [[id v] (:pos opts)
                         t (first (select-tasks (load-tasks) [id]))]
                     (doseq [m (messages t (get variants (or v "A")))]

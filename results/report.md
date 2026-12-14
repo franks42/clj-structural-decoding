@@ -203,6 +203,91 @@ R2 repair loop (22 rejected refactors):
   `results/runs-refactor-invalid.edn`); the first R2 run's records were lost to a file-rewrite
   bug and R2 was rerun with the shorter repair context.
 
+## Strict judge (hidden check + repo suite + clj-kondo)
+
+The hidden task asserts only test the new behavior, and they only run on the JVM (bb). The strict
+judge (`bb scripts/run.clj strict`, no model calls) also requires:
+
+- the repo test suite is no worse than with the reference solution (8 of the 12 long-form
+  instructions deliberately change tested behavior, so the bar is the reference, not the original);
+- no new clj-kondo errors. clj-kondo lints `.cljc` for both platforms.
+
+| variant | hidden check | strict |
+| ------- | ------------ | ------ |
+| A       | 35/48        | 32/48  |
+| R       | 38/48        | 34/48  |
+| R2      | 38/48        | 34/48  |
+| R1      | 23/26        | 22/26  |
+
+Main difference: cedn-06 edits that add `#?(:clj (ratio? value))` as a `cond` test followed by a
+plain expression. On ClojureScript the test disappears and `cond` gets an odd number of forms, a
+compile error the JVM-only checks cannot see (A, R, R2: 3 samples each). Data:
+`results/strict-refactor.edn`.
+
+## Test-driven, three roles (T2), long forms
+
+Decided 2026-12-13 (see Decisions): the tests come from a separate spec writer, not from the coder.
+
+- **Spec writer** (own context): instruction, current form, existing tests that mention the
+  function. Returns a signature contract (arities, parameter types and allowed values, errors,
+  return values), new tests that must fail on the current code, and replacements for existing
+  tests whose old behavior the instruction deliberately changes. Never sees code attempts.
+  Its reply is checked (sections present, clj-kondo, tests load, tests fail on current code),
+  with up to 2 repair rounds.
+- **Coder** (own context): instruction, contract, tests (read-only). Up to 3 repair rounds on
+  clj-kondo errors, load errors, failing new tests, or new failures in the repo suite.
+- **Dispute**: if the coder fails on tests, it may name one test form (deftest or helper) it
+  believes is wrong. A fresh spec writer judges it without seeing the coder's code; its evidence
+  is the instruction and the tests' output on the current code. KEEP, or a corrected form (which
+  must again fail on the current code). Up to 2 disputes.
+- Only green code is returned; otherwise T2 abstains.
+
+Two runs of 48 (v1 had a feedback bug: suite failures that already existed in the baseline filled
+the 1,500-character feedback and hid the new ones; v2 reports only new failures):
+
+| run | returned | returned & strict pass | abstained | abstained but strict pass | strict overall | tokens | wall s |
+| --- | -------- | ---------------------- | --------- | ------------------------- | -------------- | ------ | ------ |
+| v1  | 13       | 13                     | 35        | 16                        | 29             | 4,745  | 31.7   |
+| v2  | 12       | 12                     | 36        | 10                        | 22             | 4,839  | 32.4   |
+
+For comparison, the direct edit A passes the strict judge 32/48, but nothing tells you which 32.
+
+Where it stops (v2, abstain reasons): failing own tests 17, suite regressions 5, clj-kondo 8,
+no valid spec 6.
+
+- The spec writer's tests are the bottleneck: in 26 of 42 valid specs (v2; v1: 26 of 44), at
+  least one new test fails on the reference solution, i.e. the test is wrong. Typical: bit
+  arithmetic (uuid-06: version nibble read with a shift of 48 instead of 12, in a shared helper),
+  identity comparisons (`(= (Object.) (Object.))`), invented methods (`.variantBit`).
+- Disputes help but not enough: 25 disputes in v2; the judge changed 14 tests and kept 8; 5 of
+  the changes measurably removed a wrong test. The coder at first deferred to wrong tests
+  ("NO DISPUTE") until the dispute prompt asked it to check the assertion against the spec.
+- Test updates work when the tests are found: cedn-20's spec writer updated
+  `rank-boolean-test` and 3 other tests that encode the old order, then the coder passed on the
+  first try (4/4 in v2). Discovery is by name only (tests mentioning `/<fn>`), so tests that
+  reach the function through other functions (cedn-07: `emit` via `emit-str`) are not shown to
+  the spec writer, and their deliberate changes end as suite regressions.
+- clj-kondo as a gate catches real cross-platform bugs: all cedn-06 runs end on the ClojureScript
+  `cond` error above; none of that code was returned.
+
+### Conclusions
+
+- Returning only tested code works as promised for precision: 25/25 returned edits pass the
+  strict judge, with no cheats (no case where a changed test let wrong code through).
+- The cost is coverage: T2 returns about 25% of the time, and about a third of its abstains
+  threw away code that was actually correct. With this local model, writing correct tests is
+  harder than writing the edit.
+- Separate contexts did what they were meant to: the judge never saw the coder's code, and the
+  coder could not touch tests. The failure mode is the opposite of cheating: everyone defers to
+  the tests, including wrong ones.
+- Next steps, if pursued: find affected tests by running the suite (route new suite failures to
+  the spec writer, blind to code, to decide "deliberate change" or "regression"); review new
+  tests against the contract before coding (a second spec-writer pass); give bit-level tests a
+  property-style form (round-trip, compare with a reference computation) instead of hand-computed
+  constants.
+- Speed numbers are rough again: thermal heavy/throttled for 27 of 29 logged minutes
+  (`results/thermal-t2.tsv`).
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -235,8 +320,15 @@ R2 repair loop (22 rejected refactors):
   tests that the instruction deliberately changes? Pilot: correct code was rejected once for
   each reason (cedn-20: existing `rank-boolean-test` encodes the old order; uuid-06: the model's
   own test had a masking bug and fails on the reference too).
+  → Resolved, see Decisions (separate spec writer, T2).
+- T2 next step: route new suite failures to the spec writer (blind to code) to decide
+  "deliberate change" or "regression", so affected tests are found by running the suite rather
+  than by name? Worth a run (~200–300 requests on 8124)?
 
 ## Decisions
 
 - 2026-12-13: Pushed. Stopped the 8125 experiment server; 8124 reloads Qwen4 on its next request.
 - 2026-12-13: No thinking-on rerun: the thinking-off data already answers H1–H3.
+- 2026-12-13: Test revisions go through a separate spec writer (T2): it writes the contract and
+  tests and updates deliberately changed tests up front; the coder can only dispute, and a fresh
+  spec writer judges disputes without seeing the coder's code.
