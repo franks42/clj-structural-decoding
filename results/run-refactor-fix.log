@@ -1,0 +1,59 @@
+R   cedn-10    s0       parse=true  bal=true  eval=false pass=false tok=1364  6.9s mtp=3.6tok/cyc refactor-ok=true helpers=9 main-lines=35/69
+R   cedn-10    s1       parse=true  bal=true  eval=true  pass=true  tok=1535  8.5s mtp=5.9tok/cyc refactor-ok=true helpers=9 main-lines=19/69
+R   cedn-10    s2       parse=true  bal=true  eval=true  pass=true  tok=2219  10.6s mtp=11.4tok/cyc refactor-ok=false helpers=10 main-lines=21/69
+R   cedn-10    s3       parse=true  bal=true  eval=true  pass=true  tok=2304  11.5s mtp=11.4tok/cyc refactor-ok=false helpers=11 main-lines=22/69
+R   cedn-11    s0       parse=true  bal=true  eval=true  pass=true  tok=1762  9.4s mtp=9.6tok/cyc refactor-ok=true helpers=9 main-lines=35/69
+R   cedn-11    s1       parse=true  bal=true  eval=true  pass=true  tok=2259  11.3s mtp=11.7tok/cyc refactor-ok=false helpers=10 main-lines=24/69
+R   cedn-11    s2       parse=true  bal=true  eval=true  pass=true  tok=2259  11.5s mtp=11.5tok/cyc refactor-ok=false helpers=9 main-lines=36/69
+R   cedn-11    s3       parse=true  bal=true  eval=true  pass=true  tok=2059  10.1s mtp=11.5tok/cyc refactor-ok=false helpers=10 main-lines=21/69
+R1  cedn-10    s0 parse=true  bal=true  eval=true  pass=true  edit-tok=445   1.9s
+R1  cedn-10    s1 parse=true  bal=true  eval=true  pass=true  edit-tok=196   1.1s
+R1  cedn-11    s0 parse=true  bal=true  eval=true  pass=true  edit-tok=452   2.2s
+R2  cedn-02    s0 refactor-ok=true  rounds=1 [:lint] pass=true  tok=1297
+R2  cedn-02    s1 refactor-ok=true  rounds=1 [:lint] pass=true  tok=1303
+R2  cedn-02    s2 refactor-ok=true  rounds=1 [:lint] pass=true  tok=1291
+R2  cedn-02    s3 refactor-ok=true  rounds=1 [:lint] pass=true  tok=1291
+R2  cedn-06    s0 refactor-ok=false rounds=2 [:lint :lint] pass=true  tok=2779
+R2  cedn-06    s1 refactor-ok=false rounds=2 [:lint :lint] pass=true  tok=2810
+R2  cedn-06    s2 refactor-ok=true  rounds=2 [:lint :lint] pass=true  tok=2955
+R2  cedn-06    s3 refactor-ok=true  rounds=0 [] pass=false tok=774
+R2  cedn-07    s0 refactor-ok=false rounds=2 [:lint :lint] pass=true  tok=2754
+R2  cedn-07    s1 refactor-ok=true  rounds=2 [:behavior :behavior] pass=true  tok=2415
+R2  cedn-07    s2 refactor-ok=false rounds=2 [:lint :lint] pass=true  tok=3063
+R2  cedn-07    s3 refactor-ok=true  rounds=0 [] pass=true  tok=897
+R2  cedn-08    s0 refactor-ok=true  rounds=0 [] pass=true  tok=1537
+R2  cedn-08    s1 refactor-ok=false rounds=2 [:behavior :behavior] pass=true  tok=4331
+R2  cedn-08    s2 refactor-ok=false rounds=2 [:behavior :behavior] pass=true  tok=4084
+R2  cedn-08    s3 refactor-ok=false rounds=2 [:behavior :lint] pass=true  tok=4137
+R2  cedn-09    s0 refactor-ok=true  rounds=0 [] pass=true  tok=1741
+R2  cedn-09    s1 refactor-ok=true  rounds=0 [] pass=false tok=1506
+R2  cedn-09    s2 refactor-ok=false rounds=2 [:behavior :behavior] pass=true  tok=3824
+R2  cedn-09    s3 refactor-ok=true  rounds=0 [] pass=true  tok=1747
+R2  cedn-14    s0 refactor-ok=true  rounds=0 [] pass=true  tok=1207
+R2  cedn-14    s1 refactor-ok=true  rounds=0 [] pass=false tok=813
+R2  cedn-14    s2 refactor-ok=true  rounds=0 [] pass=true  tok=926
+R2  cedn-14    s3 refactor-ok=true  rounds=0 [] pass=false tok=730
+R2  cedn-20    s0 refactor-ok=true  rounds=0 [] pass=true  tok=809
+R2  cedn-20    s1 refactor-ok=true  rounds=0 [] pass=true  tok=543
+R2  cedn-20    s2 refactor-ok=true  rounds=0 [] pass=true  tok=782
+R2  cedn-20    s3 refactor-ok=true  rounds=0 [] pass=true  tok=812
+R2  uuid-04    s0 refactor-ok=false rounds=2 [:behavior :behavior] pass=false tok=2849
+R2  uuid-04    s1 refactor-ok=true  rounds=0 [] pass=true  tok=910
+R2  uuid-04    s2 refactor-ok=true  rounds=0 [] pass=true  tok=1056
+R2  uuid-04    s3 refactor-ok=true  rounds=0 [] pass=true  tok=859
+R2  uuid-06    s0 refactor-ok=true  rounds=1 [:lint] pass=false tok=2068
+R2  uuid-06    s1 refactor-ok=true  rounds=0 [] pass=false tok=1366
+R2  uuid-06    s2 refactor-ok=true  rounds=0 [] pass=null  tok=743
+R2  uuid-06    s3 refactor-ok=true  rounds=0 [] pass=true  tok=783
+R2  uuid-07    s0 refactor-ok=false rounds=2 [:behavior :behavior] pass=false tok=3129
+R2  uuid-07    s1 refactor-ok=true  rounds=0 [] pass=true  tok=1377
+R2  uuid-07    s2 refactor-ok=true  rounds=0 [] pass=true  tok=1304
+R2  uuid-07    s3 refactor-ok=true  rounds=0 [] pass=true  tok=1534
+R2  cedn-10    s0 refactor-ok=true  rounds=0 [] pass=false tok=1364
+R2  cedn-10    s1 refactor-ok=true  rounds=0 [] pass=true  tok=1535
+R2  cedn-10    s2 refactor-ok=true  rounds=1 [:behavior] pass=true  tok=2743
+R2  cedn-10    s3 refactor-ok=true  rounds=1 [:behavior] pass=true  tok=2980
+R2  cedn-11    s0 refactor-ok=true  rounds=0 [] pass=true  tok=1762
+R2  cedn-11    s1 refactor-ok=true  rounds=1 [:behavior] pass=true  tok=2903
+R2  cedn-11    s2 refactor-ok=false rounds=2 [:lint :lint] pass=true  tok=4899
+R2  cedn-11    s3 refactor-ok=true  rounds=1 [:behavior] pass=true  tok=2661

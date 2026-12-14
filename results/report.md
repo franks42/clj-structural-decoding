@@ -128,6 +128,81 @@ Usable for short forms; for long forms keep the original layout.
 109/124 check pass and 2 delimiter errors, against 103 and 1 for A: no measurable effect. The
 higher MTP acceptance (91% against 81%) is real in the data, cause unclear.
 
+## Refactor first (R, R1, R2), long forms
+
+Follow-up run, 2026-12-13, on the dev server (127.0.0.1:8124, `fix-5969` build, MTP on), the 12
+long-form tasks × 4 samples. A was rerun there as the baseline. Raw data:
+`results/runs-refactor.edn`.
+
+| variant | what                                                                                       |
+| ------- | ------------------------------------------------------------------------------------------ |
+| A       | direct edit of the whole form (baseline)                                                   |
+| R       | refactor into small helpers; accept only if task asserts + repo test suite are unchanged; then edit, replying with only the changed/added forms; if the refactor is rejected, fall back to A |
+| R1      | R's accepted refactors, edit step in one-line form (one form per line)                     |
+| R2      | R plus up to 2 repair rounds for a rejected refactor (feedback: new clj-kondo errors, else the test difference) |
+
+| variant | check pass | parses | refactor accepted | passes via refactor | fallbacks (pass) | out tokens | wall s |
+| ------- | ---------- | ------ | ----------------- | ------------------- | ---------------- | ---------- | ------ |
+| A       | 35/48      | 44/48  | –                 | –                   | –                | 693        | 2.8    |
+| R       | 38/48      | 47/48  | 26/48             | 19/26               | 22 (19)          | 1,370      | 9.4    |
+| R2      | 38/48      | 47/48  | 37/48             | 29/37               | 11 (9)           | 1,916      | 12.3   |
+
+On the 26 refactors R accepted (same task and sample):
+
+| variant | check pass | edit tokens | edit wall s |
+| ------- | ---------- | ----------- | ----------- |
+| A       | 17/26      | –           | –           |
+| R       | 19/26      | 348         | –           |
+| R1      | 23/26      | 309         | 2.0         |
+
+Per task (check pass out of 4):
+
+| task    | A | R | R2 | refactor accepted R / R2 |
+| ------- | - | - | -- | ------------------------ |
+| cedn-02 | 4 | 4 | 4  | 0 / 4                    |
+| cedn-06 | 3 | 3 | 3  | 1 / 2                    |
+| cedn-07 | 4 | 4 | 4  | 1 / 2                    |
+| cedn-08 | 4 | 4 | 4  | 1 / 1                    |
+| cedn-09 | 2 | 3 | 3  | 3 / 3                    |
+| cedn-10 | 4 | 3 | 3  | 2 / 4                    |
+| cedn-11 | 4 | 4 | 4  | 1 / 3                    |
+| cedn-14 | 4 | 2 | 2  | 4 / 4                    |
+| cedn-20 | 4 | 4 | 4  | 4 / 4                    |
+| uuid-04 | 1 | 3 | 3  | 3 / 3                    |
+| uuid-06 | 0 | 1 | 1  | 3 / 4                    |
+| uuid-07 | 1 | 3 | 3  | 3 / 3                    |
+
+R2 repair loop (22 rejected refactors):
+
+- 11 became acceptable, 9 of them after one round; 10 of those 11 then passed the edit check.
+- By first problem: clj-kondo errors 6 of 11 repaired, behavior differences 5 of 11.
+- Typical clj-kondo case: one extra `)` after a `\"` character literal (cedn-06: `(.append sb \")))`).
+- Repair requests keep only the latest attempt and its feedback (earlier rounds dropped): mean
+  2,044 prompt tokens per round, 1,153 of them cached, 900 output tokens.
+
+### Conclusions
+
+- Refactor-first helps where the direct edit struggles: on the three hard uuidv7 tasks A passes
+  2/12, R 7/12. Overall the gain is small (38 against 35 of 48) because most long-form tasks
+  already pass 4/4 directly.
+- It can also hurt: on cedn-14 the refactor was accepted 4/4 but the edit then passed only 2/4
+  (A 4/4).
+- One-line edits on the refactored pieces (R1) are the best combination in this data: 23/26
+  against 17/26 for A on the same samples, with ~310 edit tokens and ~2 s per edit. This matches
+  H2: one-line form works for short forms.
+- The repair loop raises accepted refactors from 26 to 37 of 48, but end-to-end check pass stays
+  at 38: the rescued refactors replace direct-edit fallbacks that were already passing.
+- Cost: R takes ~3.4× the wall time of A, R2 ~4.4×, mostly the refactor call. In an agent the
+  refactor is a one-time cost per function; later edits run against the small pieces.
+- A behavior-checked refactor needs a test suite that exercises the function; the repo's suite
+  plus the task asserts served as that check here.
+- Speed numbers are rough again: `results/thermal-refactor.tsv` shows thermal heavy/throttled
+  for 16 of 18 logged minutes.
+- Harness bugs found and fixed during this run: groups spliced into a reader-conditional branch
+  (cedn-10/11) were invalid Clojure, so those R records were redone (old ones in
+  `results/runs-refactor-invalid.edn`); the first R2 run's records were lost to a file-rewrite
+  bug and R2 was rerun with the shorter repair context.
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
