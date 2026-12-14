@@ -230,6 +230,11 @@ R2 repair loop (22 rejected refactors):
 - Stop the experiment server on 8125 (frees ~46 GB; 8124 reloads Qwen4 on its next request)?
 - Run the optional thinking-on rerun of A and D (~250 requests, longer per request)?
   → All resolved, see Decisions.
+- Variant T (test-driven): when the code cannot go green, should the model be allowed to revise
+  tests: (a) never, abstain; (b) its own new tests only; (c) its own tests and existing repo
+  tests that the instruction deliberately changes? Pilot: correct code was rejected once for
+  each reason (cedn-20: existing `rank-boolean-test` encodes the old order; uuid-06: the model's
+  own test had a masking bug and fails on the reference too).
 
 ## Decisions
 

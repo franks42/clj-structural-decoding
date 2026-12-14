@@ -208,7 +208,7 @@
               "    (swap! __res assoc :tests (select-keys (binding [clojure.test/*test-out* w]\n"
               "      (clojure.test/run-tests " (str/join " " (map #(str "'" %) tests)) ")) [:test :pass :fail :error])\n"
               "      :test-out (let [s (str w) i (or (some #(clojure.string/index-of s %) [\"FAIL in\" \"ERROR in\"]) 0)]\n"
-              "                  (subs s i (min (count s) (+ i 1500))))))\n"))
+              "                  (subs s i (min (count s) (+ i 12000))))))\n"))
        ")\n"
        "(println \"RESULT\" (pr-str @__res))\n"))
 
@@ -875,6 +875,16 @@
                                                 "\n\nThese tests must pass after your change (you cannot change them):\n" new
                                                 (when-not (str/blank? upd) (str "\n\n" upd))))}]))
 
+(defn new-failures
+  "Failure reports in test-out for tests that did not already fail in the baseline, capped."
+  [task test-out]
+  (let [name-of #(second (re-find #"(?:FAIL|ERROR) in \((\S+)\)" %))
+        chunks #(->> (str/split (or % "") #"\n\n") (filter (fn [c] (re-find #"^(?:FAIL|ERROR) in \(" c))))
+        old (set (keep name-of (chunks (:test-out (baseline-behavior task)))))
+        fresh (remove #(old (name-of %)) (chunks test-out))
+        s (short-paths task (str/join "\n\n" fresh))]
+    (subs s 0 (min 2500 (count s)))))
+
 (defn edit-problem-2
   "Like edit-problem, but with the spec's updated repo tests in place."
   [task form-str new-tests updates]
@@ -893,7 +903,7 @@
                 after (behavior task form-str updates)
                 bad (fn [t] (+ (:fail t 0) (:error t 0)))]
             (when (or (not (:evals? after)) (> (bad (:tests after)) (bad base)))
-              {:kind :suite :text (str "Existing tests in the repository fail:\n" (short-paths task (:test-out after)))})))))))
+              {:kind :suite :text (str "Existing tests in the repository fail:\n" (new-failures task (:test-out after)))})))))))
 
 (def judge-prompt
   (str "You are the specification writer for a change to a Clojure function. A coder could not make one "
