@@ -15,6 +15,7 @@
             [babashka.process :as p]
             [cheshire.core :as json]
             [clojure.edn :as edn]
+            [clojure.set :as set]
             [clojure.string :as str]
             [edamame.core :as e]
             [rewrite-clj.node :as n]
@@ -49,7 +50,9 @@
    ;; when the refactor does not keep behavior.
    "R"  {:model orig :refactor true}
    ;; test-driven: tests first, then edit until green; abstain otherwise (see run-tdd)
-   "T"  {:model orig :tdd true}))
+   "T"  {:model orig :tdd true}
+   ;; spec writer / coder / blind dispute judge (see run-t2)
+   "T2" {:model orig :t2 true}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -229,7 +232,8 @@
   ([{:keys [repo file var check]} form-str extra]
   (let [dir (repo-copy repo)
         path (str dir "/" file)
-        pristine (slurp (str dev-dir "/" repo "/" file))]
+        pristine (slurp (str dev-dir "/" repo "/" file))
+        saved (into {} (for [[rel _] extra :let [f (str dir "/" rel)]] [rel (when (fs/exists? f) (slurp f))]))]
     (doseq [[rel content] extra] (spit (str dir "/" rel) content))
     (try
       (let [src (if form-str
@@ -250,7 +254,9 @@
                                                   (or (nil? t) (zero? (+ (:fail t) (:error t)))))))))))
       (catch Exception ex {:evals? false :check-pass? false :error (str "splice: " (ex-message ex))})
       (finally (spit path pristine)
-               (doseq [[rel _] extra] (fs/delete-if-exists (str dir "/" rel))))))))
+               ;; restore files the extra map replaced, delete the ones it added
+               (doseq [[rel old] saved]
+                 (if old (spit (str dir "/" rel) old) (fs/delete-if-exists (str dir "/" rel)))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; prompts and requests
@@ -371,9 +377,10 @@
     (vec (concat (butlast replaced) added [(last replaced)]))))
 
 (defn behavior
-  "What the repo does with form-str in place of the target: task asserts + the repo's test suite."
-  [task form-str]
-  (-> (run-check (update task :check assoc :tests (get test-suites (:repo task))) form-str)
+  "What the repo does with form-str in place of the target: task asserts + the repo's test suite.
+  extra: replaced/added files, e.g. updated test files."
+  [task form-str & [extra]]
+  (-> (run-check (update task :check assoc :tests (get test-suites (:repo task))) form-str extra)
       (select-keys [:evals? :asserts :tests :error :test-out])))
 
 (def baseline-behavior (memoize (fn [task] (behavior task nil))))
@@ -762,6 +769,300 @@
                (when-let [x (:error hidden)] {:check-error x}))))))
 
 ;; ---------------------------------------------------------------------------
+;; variant T2: three roles in separate contexts.
+;;  spec writer: instruction + current form + existing tests -> signature contract, new tests,
+;;               updates to existing tests the instruction deliberately changes. Never sees code attempts.
+;;  coder:       instruction + contract + tests (read-only) -> form; loops until green.
+;;  dispute:     if the coder cannot get green, it may dispute one test; a fresh spec writer judges
+;;               it from the instruction alone (KEEP or a corrected test), then the coder retries once.
+;; Only green code is returned. The hidden task asserts judge the result.
+
+(defn test-files [task]
+  (->> (fs/glob (str dev-dir "/" (:repo task) "/test") "**.{clj,cljc}") (map str) sort
+       (map #(str (fs/relativize (str dev-dir "/" (:repo task)) %)))))
+
+(defn deftests-in [src]
+  (try (for [nd (non-ws (rp/parse-string-all src))
+             :let [[op nm] (when (= :list (n/tag nd)) (non-ws nd))]
+             :when (and op (= "deftest" (n/string op)) nm)]
+         {:name (n/string nm) :str (n/string nd)})
+       (catch Exception _ nil)))
+
+(defn related-tests
+  "Existing deftests that mention the target var, as [{:file :name :str}], capped in size."
+  [task]
+  (let [re (re-pattern (str "/" (java.util.regex.Pattern/quote (str (:var task))) "(?![\\w\\-?!*>])"))
+        all (for [f (test-files task)
+                  :let [src (slurp (str dev-dir "/" (:repo task) "/" f))]
+                  t (deftests-in src) :when (re-find re (:str t))]
+              (assoc t :file f))]
+    (loop [[t & more] all acc [] size 0]
+      (if (or (nil? t) (> (+ size (count (:str t))) 8000)) acc
+          (recur more (conj acc t) (+ size (count (:str t))))))))
+
+(defn spec-prompt [task]
+  (str "You are the specification writer for a change to a Clojure function. You do not write the "
+       "implementation. You receive a namespace header, the current form, the existing tests that "
+       "exercise it, and the instruction. Reply in exactly these three sections, in this order:\n\n"
+       ";; == SIGNATURE\n"
+       "Comment lines (each starting with ;;) giving the coder a precise contract for the function after "
+       "the change: name, every arity, each parameter with its type and allowed values or ranges, what "
+       "happens on invalid input (exception type, ex-data keys), the return type and possible values, "
+       "side effects. Be as specific as you can.\n\n"
+       ";; == NEW TESTS\n"
+       "deftest forms that pass only once the instruction is implemented correctly; they must fail on "
+       "the current code. Concrete inputs and expected outputs. They go in this namespace:\n"
+       (tdd-ns-form task) "\n"
+       "Call private functions through their var, e.g. (#'" (target-ns task) "/some-fn args).\n\n"
+       ";; == UPDATED TESTS\n"
+       "Complete replacements (same deftest names) for existing tests whose assertions check the old "
+       "behavior that the instruction deliberately changes. Leave the section empty if there are none. "
+       "Never weaken a test for any other reason.\n\n"
+       "No prose outside the sections, no Markdown code fences."))
+
+(defn split-sections [s]
+  (let [parts (str/split (or s "") #"(?m)^;; == ")]
+    (into {} (for [p (rest parts)
+                   :let [[head & body] (str/split-lines p)]]
+               [(str/trim head) (str/trim (str/join "\n" body))]))))
+
+(defn apply-test-updates
+  "{rel-path new-content} for test files with deftests replaced by name. Throws on unknown names."
+  [task updated-str]
+  (let [ups (deftests-in updated-str)
+        files (test-files task)]
+    (reduce (fn [acc u]
+              (let [f (or (some (fn [f] (when (some #(= (:name u) (:name %))
+                                                     (deftests-in (get acc f (slurp (str dev-dir "/" (:repo task) "/" f)))))
+                                          f)) files)
+                          (throw (ex-info (str "UPDATED TESTS: no existing deftest named " (:name u)) {})))
+                    src (get acc f (slurp (str dev-dir "/" (:repo task) "/" f)))
+                    zl (z/find (z/of-string src) z/right
+                               #(when-let [[op nm] (when (= :list (z/tag %)) (non-ws (z/node %)))]
+                                  (and (= "deftest" (n/string op)) (= (:name u) (n/string nm)))))]
+                (assoc acc f (z/root-string (z/replace zl (rp/parse-string (:str u)))))))
+            {} ups)))
+
+(defn spec-problem
+  "nil if the spec reply is usable, else a description."
+  [task reply]
+  (let [{sig "SIGNATURE" new "NEW TESTS" upd "UPDATED TESTS"} (split-sections reply)
+        ns-lines (count (str/split-lines (tdd-ns-form task)))
+        lint (when (seq new)
+               (->> (kondo-errors (str (tdd-ns-form task) "\n\n" new) (str dev-dir "/" (:repo task) "/" tdd-file))
+                    (remove #(= :unresolved-namespace (:type %)))))
+        updates (when (seq upd) (try (apply-test-updates task upd) (catch Exception ex (ex-message ex))))]
+    (cond
+      (or (nil? sig) (nil? new) (nil? upd))
+      "Your reply must have the three sections ;; == SIGNATURE, ;; == NEW TESTS and ;; == UPDATED TESTS."
+      (str/blank? sig) "The SIGNATURE section is empty."
+      (seq lint) (str "clj-kondo reports errors in NEW TESTS (line:col from the start of that section):\n"
+                      (str/join "\n" (for [e lint] (str "- " (- (:row e) ns-lines 1) ":" (:col e) " " (:message e)))))
+      (string? updates) updates
+      :else
+      (let [run (tdd-run task nil new)]
+        (cond
+          (not (:loads? run)) (str "NEW TESTS do not load: " (short-paths task (:error run)))
+          (zero? (get-in run [:tests :test] 0)) "NEW TESTS contains no deftest."
+          (green? run) (str "NEW TESTS already pass on the current code, so they do not test the change. "
+                            "Write tests that fail now and pass only after the change."))))))
+
+(defn coder-msgs [task form spec]
+  (let [{sig "SIGNATURE" new "NEW TESTS" upd "UPDATED TESTS"} (split-sections spec)]
+    [{:role "system" :content system-prompt}
+     {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)
+                                                "\n\nSpecification:\n" sig
+                                                "\n\nThese tests must pass after your change (you cannot change them):\n" new
+                                                (when-not (str/blank? upd) (str "\n\n" upd))))}]))
+
+(defn edit-problem-2
+  "Like edit-problem, but with the spec's updated repo tests in place."
+  [task form-str new-tests updates]
+  (let [{:keys [src offset-line]} (splice-text task form-str)
+        path (str dev-dir "/" (:repo task) "/" (:file task))
+        lint (remove #((baseline-kondo task) ((juxt :type :message) %)) (kondo-errors src path))]
+    (if (seq lint)
+      {:kind :lint :text (str "clj-kondo reports errors in your form (line:col from the start of your reply):\n"
+                              (str/join "\n" (for [e lint] (str "- " (- (:row e) offset-line) ":" (:col e) " " (:message e)))))}
+      (let [own (tdd-run task form-str new-tests)]
+        (cond
+          (not (:loads? own)) {:kind :load :text (str "Loading the code fails: " (short-paths task (:error own)))}
+          (not (green? own)) {:kind :tests :text (str "The tests fail:\n" (short-paths task (:out own)))}
+          :else
+          (let [base (:tests (baseline-behavior task))
+                after (behavior task form-str updates)
+                bad (fn [t] (+ (:fail t 0) (:error t 0)))]
+            (when (or (not (:evals? after)) (> (bad (:tests after)) (bad base)))
+              {:kind :suite :text (str "Existing tests in the repository fail:\n" (short-paths task (:test-out after)))})))))))
+
+(def judge-prompt
+  (str "You are the specification writer for a change to a Clojure function. A coder could not make one "
+       "of your tests pass and claims the test is wrong. You see the instruction, the current form, the "
+       "disputed test, the claim, and the output of running the test against the current (unchanged) code; "
+       "you do not see the coder's code. The test is wrong if it calls something that does not exist, "
+       "computes its expected or actual value incorrectly, or contradicts the instruction. Use this check: "
+       "behavior that the instruction does not change must already pass on the current code, so if an "
+       "assertion about unchanged behavior fails on the current code, that test or a helper it uses is "
+       "wrong. Decide from "
+       "this evidence and the instruction. If the test is correct, reply with the single word KEEP. If it "
+       "is wrong, reply with only the corrected deftest (same name). Never weaken a test just to make it "
+       "easier to pass. No prose, no Markdown code fences."))
+
+(defn run-coder [task form spec temp rounds]
+  (let [{new "NEW TESTS" upd "UPDATED TESTS"} (split-sections spec)
+        updates (if (str/blank? upd) {} (apply-test-updates task upd))]
+    (assoc (fix-loop (coder-msgs task form spec) temp rounds
+                     #(edit-problem-2 task % new updates) "Reply with the complete corrected form.")
+           :msgs (coder-msgs task form spec))))
+
+(defn form-name
+  "Name of a top-level def-like or deftest form node, or nil."
+  [nd]
+  (or (def-name nd)
+      (when (= :list (n/tag nd))
+        (let [[op nm] (non-ws nd)] (when (and op nm (= "deftest" (n/string op))) (n/string nm))))))
+
+(defn named-forms [s]
+  (try (vec (for [nd (non-ws (rp/parse-string-all s)) :let [nm (form-name nd)] :when nm] {:name nm :str (n/string nd)}))
+       (catch Exception _ nil)))
+
+(defn replace-named
+  "s with the top-level form called name replaced by new-str, or nil if there is none."
+  [s name new-str]
+  (when-let [zl (z/find (z/of-string s) z/right #(= name (form-name (z/node %))))]
+    (z/root-string (z/replace zl (rp/parse-string new-str)))))
+
+(defn tests-on-reference
+  "Do the spec's new tests (and updated repo tests) pass on the reference solution?"
+  [task spec]
+  (let [{new "NEW TESTS" upd "UPDATED TESTS"} (split-sections spec)
+        ref (reference-form task)
+        updates (if (str/blank? upd) {} (apply-test-updates task upd))
+        own (green? (tdd-run task ref new))
+        suite (when-not (empty? updates)
+                (let [after (behavior task ref updates) base (:tests (baseline-behavior task))]
+                  (<= (+ (:fail (:tests after) 0) (:error (:tests after) 0)) (+ (:fail base 0) (:error base 0)))))]
+    {:new-tests-pass-ref? own :updated-tests-pass-ref? suite}))
+
+(defn dispute-round
+  "Coder c failed on tests: ask it for a dispute; if it names a form in the tests, a fresh spec writer
+  judges it blind (no coder code). Returns {:dispute ... :judge ... :spec2 new-spec-or-nil}."
+  [task form spec c temp kept]
+  (let [msgs (conj (:msgs c) {:role "assistant" :content (:content c)}
+                   {:role "user" :content (str (:text (:problem c)) "\n\nYou could not make the tests pass. Tests can "
+                                               "be wrong too, including helper functions they use. Check the failing "
+                                               "assertion: does its expected value, and the way the test computes the "
+                                               "actual value, follow from the instruction and the specification? Explain "
+                                               "in at most 6 lines. Then end with a final line, either: DISPUTE <name of "
+                                               "the deftest or helper>: <one-sentence reason> or: NO DISPUTE"
+                                               (when (seq kept)
+                                                 (str "\nAlready judged correct, do not dispute again: " (str/join ", " kept))))})
+        res (call-model {:model orig :temperature temp :max_tokens 800
+                         :chat_template_kwargs {:enable_thinking false} :messages msgs})
+        [_ nm reason] (last (re-seq #"(?m)^\W*DISPUTE\s+`?([^\s:`]+)`?:\s*(.*)$" (str (:content res))))
+        {sig "SIGNATURE" new "NEW TESTS" upd "UPDATED TESTS"} (split-sections spec)
+        disputed-str (when nm (some #(when (= nm (:name %)) (:str %)) (named-forms (str new "\n\n" upd))))
+        dispute {:dispute-reply (:content res) :disputed nm :reason reason :disputed-found? (boolean disputed-str)
+                 :dispute-tokens (:completion-tokens res) :dispute-wall-ms (:wall-ms res)}]
+    (if-not disputed-str
+      {:dispute dispute}
+      (let [judge-problem (fn [reply]
+                            (when-not (str/starts-with? (str/trim reply) "KEEP")
+                              (let [syntax (remove #(#{:unresolved-symbol :unresolved-namespace} (:type %))
+                                                   (kondo-errors reply "test/judge_reply.clj"))
+                                    fs (named-forms reply)]
+                                (cond
+                                  (seq syntax) (str "clj-kondo reports errors in your reply:\n"
+                                                    (str/join "\n" (for [e syntax] (str "- " (:row e) ":" (:col e) " " (:message e)))))
+                                  (not= [nm] (mapv :name fs)) (str "Reply with exactly one form named " nm ".")))))
+            ;; evidence that does not involve the coder's code: the tests on the current code
+            evidence (let [o (tdd-run task nil new)] (short-paths task (or (:out o) (:error o) "(no output)")))
+            j (fix-loop [{:role "system" :content judge-prompt}
+                         {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)
+                                                                    "\n\nSpecification:\n" sig
+                                                                    "\n\nAll tests:\n" new
+                                                                    "\n\nDisputed form: " nm
+                                                                    "\n\nCoder's claim: " reason
+                                                                    "\n\nOutput of the tests on the current code:\n" evidence))}]
+                        temp 2 judge-problem "Fix only the syntax and reply with your complete corrected form.")
+            reply (:content j)
+            keep? (str/starts-with? (str/trim reply) "KEEP")
+            fixed (when-not keep? (first (named-forms reply)))
+            spec2 (when (and fixed (= nm (:name fixed)))
+                    (let [new2 (or (replace-named new nm (:str fixed)) new)
+                          upd2 (if (str/blank? upd) upd (or (replace-named upd nm (:str fixed)) upd))]
+                      (str ";; == SIGNATURE\n" sig "\n;; == NEW TESTS\n" new2 "\n;; == UPDATED TESTS\n" upd2)))
+            ;; a corrected test set must still be valid and still fail on the current code
+            spec2-problem (when spec2 (spec-problem task spec2))
+            ;; ground truth (harness only): did the disputed form make a test fail on the reference?
+            wrong? (let [ref (reference-form task)]
+                     (and (not (green? (tdd-run task ref new)))
+                          (some? spec2)
+                          (> (get-in (tdd-run task ref new) [:tests :fail] 0)
+                             (get-in (tdd-run task ref (get (split-sections spec2) "NEW TESTS")) [:tests :fail] 0))))]
+        {:dispute dispute
+         :judge {:judge-reply reply :judge-keep? keep? :judge-rounds (:rounds j) :judge-tokens (:tokens j) :judge-wall-ms (:wall-ms j)
+                 :test-changed? (boolean (and spec2 (nil? spec2-problem))) :spec2-problem spec2-problem
+                 :fix-reduced-ref-failures? (boolean wrong?)}
+         :spec2 (when (and spec2 (nil? spec2-problem)) spec2)}))))
+
+(defn run-t2 [task temp]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        rel (related-tests task)
+        spec-user (user-msg task (str "Form:\n" form
+                                      "\n\nExisting tests that exercise it:\n"
+                                      (if (seq rel) (str/join "\n\n" (map #(str ";; " (:file %) "\n" (:str %)) rel)) "(none)")
+                                      "\n\nInstruction: " (:instruction task)))
+        sp (fix-loop [{:role "system" :content (spec-prompt task)} {:role "user" :content spec-user}]
+                     temp 2 #(spec-problem task %) "Reply with the complete corrected three sections.")
+        spec (:content sp)
+        base {:spec-content spec :spec-ok? (nil? (:problem sp)) :spec-rounds (:rounds sp) :spec-log (:log sp)
+              :spec-problem (some-> (:problem sp) (subs 0 (min 300 (count (:problem sp)))))
+              :related-tests (mapv :name rel)
+              :n-updated-tests (count (deftests-in (get (split-sections spec) "UPDATED TESTS" "")))}]
+    (if (:problem sp)
+      (merge base {:returned? false :abstain :no-valid-spec :completion-tokens (:tokens sp) :wall-ms (:wall-ms sp)})
+      (let [ref1 (try (tests-on-reference task spec) (catch Exception ex {:ref-error (ex-message ex)}))
+            ;; coder, then up to 2 dispute rounds (each: dispute, blind judge, coder again if a test changed)
+            [final spec-final rounds]
+            (loop [c (run-coder task form spec temp 3) spec spec rounds [] k 0 kept []]
+              (if (and (< k 2) (#{:tests :suite} (:kind (:problem c))))
+                (let [d (dispute-round task form spec c temp kept)
+                      c2 (when (:spec2 d) (run-coder task form (:spec2 d) temp 3))
+                      ;; a coder run is only counted once: after a KEEP the same run is disputed again
+                      new-run? (not (:kept-run? c))
+                      rounds (conj rounds (merge (when new-run? {:coder-rounds (:rounds c) :coder-log (:log c) :coder-tokens (:tokens c) :coder-wall-ms (:wall-ms c)})
+                                                 (dissoc (:dispute d) :dispute-reply)
+                                                 (:judge d)))]
+                  (cond
+                    c2 (recur c2 (:spec2 d) rounds (inc k) kept)
+                    (get-in d [:judge :judge-keep?]) (recur (assoc c :kept-run? true) spec rounds (inc k) (conj kept (get-in d [:dispute :disputed])))
+                    :else [c spec rounds]))
+                [c spec (conj rounds (merge {:final true}
+                                             (when-not (:kept-run? c)
+                                               {:coder-rounds (:rounds c) :coder-log (:log c) :coder-tokens (:tokens c) :coder-wall-ms (:wall-ms c)})))]))
+            returned? (nil? (:problem final))
+            an (analyze (:content final) (:var task))
+            hidden (when (:parses? an) (run-check task (:form-str an)))
+            ref2 (when (not= spec spec-final)
+                   (try (set/rename-keys (tests-on-reference task spec-final)
+                                         {:new-tests-pass-ref? :final-new-tests-pass-ref?
+                                          :updated-tests-pass-ref? :final-updated-tests-pass-ref?})
+                        (catch Exception ex {:ref2-error (ex-message ex)})))
+            sum (fn [k] (reduce + (keep k rounds)))
+            tok (+ (:tokens sp) (sum :coder-tokens) (sum :dispute-tokens) (sum :judge-tokens))
+            wall (+ (:wall-ms sp) (sum :coder-wall-ms) (sum :dispute-wall-ms) (sum :judge-wall-ms))]
+        (merge base ref1 ref2 (dissoc an :form-str)
+               {:content (:content final) :returned? returned? :spec-final (when (not= spec spec-final) spec-final)
+                :abstain (when-not returned? (keyword (str "edit-" (name (or (:kind (:problem final)) :unknown)))))
+                :rounds rounds :n-disputes (count (filter :disputed rounds))
+                :n-test-changes (count (filter :test-changed? rounds))
+                :completion-tokens tok :wall-ms wall}
+               (select-keys hidden [:evals? :check-pass? :asserts :tests])
+               (when-let [x (:error hidden)] {:check-error x}))))))
+
+;; ---------------------------------------------------------------------------
 ;; commands
 
 (defn parse-args [args]
@@ -820,9 +1121,10 @@
             r? (:refactor cfg)
             res (try (cond r? (run-refactor-first t cfg temp)
                            (:tdd cfg) (run-tdd t temp)
+                           (:t2 cfg) (run-t2 t temp)
                            :else (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
-            an (when (and (not r?) (not (:tdd cfg)) (:content res)) (analyze (:content res) (:var t)))
+            an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (:content res)) (analyze (:content res) (:var t)))
             chk (when (:parses? an) (run-check t (:form-str an)))
             rec (merge {:variant v :task (:id t) :kind (:kind t) :sample s :temperature temp :think think?
                         :model (:model cfg) :at (str (java.time.Instant/now))
@@ -841,6 +1143,11 @@
                                (:tdd cfg) (format " test-ok=%s test-rounds=%s tests-pass-ref=%s returned=%s edit-rounds=%s %s"
                                                   (:test-ok? res) (:test-rounds res) (:tests-pass-reference? res)
                                                   (:returned? res) (:edit-rounds res) (or (:abstain res) ""))
+                               (:t2 cfg) (format " spec-ok=%s new-ref=%s upd=%s/%s coder=%s dispute=%s judge=%s returned=%s %s"
+                                                 (:spec-ok? res) (:new-tests-pass-ref? res) (:n-updated-tests res)
+                                                 (:updated-tests-pass-ref? res) (mapv :coder-rounds (:rounds res)) (mapv :disputed (remove :final (:rounds res)))
+                                                 (mapv #(cond (:test-changed? %) "changed" (:judge-keep? %) "keep" :else "-") (remove :final (:rounds res)))
+                                                 (:returned? res) (or (:abstain res) ""))
                                :else "")))
         (flush)))))
 
