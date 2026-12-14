@@ -4,6 +4,7 @@
 ;;                                                        ; one-line condense reads back equal
 ;;   bb scripts/run.clj run [--variants A,B] [--tasks id,id] [--samples 3] [--think on]
 ;;                                                        ; appends to results/runs.edn, skips runs already there
+;;   bb scripts/run.clj run-r1 --port 8124 --out results/runs-refactor.edn  ; R1 edits on R's refactors
 ;;   bb scripts/run.clj show-prompt <task-id> [variant]  ; print the messages a variant would send
 ;;
 ;; Server: experiment oMLX on 127.0.0.1:8125 (scripts/exp-server.sh).
@@ -414,6 +415,54 @@
                (select-keys chk [:evals? :check-pass? :asserts :tests])
                (when-let [e (:error chk)] {:check-error e}))))))
 
+(declare done-keys)
+
+;; variant R1: R's accepted refactors, edited in one-line form (one form per line).
+(def group-edit-prompt-1
+  (str group-edit-prompt " Each form is given on a single line; emit each form you return on a "
+       "single line too, one form per line."))
+
+(defn run-r1
+  "Edit step only, on the refactor recorded in R record r."
+  [task r]
+  (let [group (group-forms (strip-fences (:refactor-content r)))
+        group1 (mapv (fn [f] (assoc f :str (try (one-line (:str f)) (catch Exception _ (:str f))))) group)
+        r2 (chat orig group-edit-prompt-1
+                 (user-msg task (str "Forms:\n" (str/join "\n" (map :str group1))
+                                     "\n\nInstruction: " (:instruction task)))
+                 (:temperature r))
+        s2 (strip-fences (:content r2))
+        reply (when (delims-balanced? s2) (group-forms s2))
+        merged (when (seq reply) (group-str (merge-group group reply)))
+        chk (when merged (run-check task merged))]
+    (merge r2
+           {:refactor-from-sample (:sample r) :n-helpers (:n-helpers r)
+            :refactor-tokens (:refactor-tokens r)
+            :edit-tokens (:completion-tokens r2)
+            :delims-balanced? (delims-balanced? s2)
+            :parses? (boolean (seq reply))
+            :n-reply-forms (count reply)
+            :reply-names (mapv :name reply)}
+           (select-keys chk [:evals? :check-pass? :asserts :tests])
+           (when-let [e (:error chk)] {:check-error e}))))
+
+(defn run-r1! [_opts]
+  (let [rs (->> (str/split-lines (slurp runs-file)) (remove str/blank?) (map edn/read-string))
+        tasks (into {} (map (juxt :id identity) (load-tasks)))
+        done (done-keys)]
+    (doseq [r rs :when (and (= "R" (:variant r)) (:refactor-ok? r))
+            :let [t (tasks (:task r)) k ["R1" (:id t) (:sample r) false]] :when (not (done k))]
+      (let [res (try (run-r1 t r) (catch Exception ex {:error (str "request: " (ex-message ex))}))
+            rec (merge {:variant "R1" :task (:id t) :kind (:kind t) :sample (:sample r)
+                        :temperature (:temperature r) :think false :model orig
+                        :at (str (java.time.Instant/now)) :server (:url @server)}
+                       res)]
+        (spit runs-file (str (pr-str rec) "\n") :append true)
+        (println (format "R1  %-10s s%d parse=%-5s bal=%-5s eval=%-5s pass=%-5s edit-tok=%-5s %.1fs"
+                         (name (:id t)) (:sample r) (:parses? rec) (:delims-balanced? rec) (:evals? rec)
+                         (:check-pass? rec) (:edit-tokens rec) (/ (or (:wall-ms rec) 0) 1000.0)))
+        (flush)))))
+
 ;; ---------------------------------------------------------------------------
 ;; commands
 
@@ -500,6 +549,7 @@
   (case cmd
     "verify" (verify opts)
     "run" (run! opts)
+    "run-r1" (run-r1! opts)
     "show-prompt" (let [[id v] (:pos opts)
                         t (first (select-tasks (load-tasks) [id]))]
                     (doseq [m (messages t (get variants (or v "A")))]
