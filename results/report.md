@@ -154,3 +154,9 @@ higher MTP acceptance (91% against 81%) is real in the data, cause unclear.
 - Push to the remote? The handoff counts pushing as part of done.
 - Stop the experiment server on 8125 (frees ~46 GB; 8124 reloads Qwen4 on its next request)?
 - Run the optional thinking-on rerun of A and D (~250 requests, longer per request)?
+  → All resolved, see Decisions.
+
+## Decisions
+
+- 2026-12-13: Pushed. Stopped the 8125 experiment server; 8124 reloads Qwen4 on its next request.
+- 2026-12-13: No thinking-on rerun: the thinking-off data already answers H1–H3.
