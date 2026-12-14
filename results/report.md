@@ -391,9 +391,9 @@ examples, load errors) and do not count against the logic rounds.
   48 runs had correct code and returned nothing.
 - What remains are wrong expected values and long, error-prone test sections, not syntax alone.
   Two directions follow from the data: ask for fewer, shorter tests (one deftest per criterion,
-  checked and repaired one at a time, the way R1 edits one small form at a time), and let the
-  spec writer see wrong-value evidence (each example's result on the reference is unavailable in
-  practice, but its result on the coder's code is, if we accept showing code behavior).
+  checked and repaired one at a time, the way R1 edits one small form at a time), and show the
+  spec writer what the coder's code actually returns for each example (observed behavior, still
+  not the code itself), so wrong expected values stand out.
 
 ## Limits
 
