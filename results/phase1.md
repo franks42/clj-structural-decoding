@@ -68,3 +68,7 @@ stop. Continue to Phase 2 with the changes below.
 - OK to keep `trust_remote_code` on for the clone? It has to be on for any Qwen4 copy; the
   handoff's rule assumed a `tokenizer.json` model.
 - Test DFlash2 as well (enable on the clone + a baseline copy), or MTP only?
+- Update 2026-12-13: the server now on 8124 is `~/Development/omlx` branch `fix-5969` (main
+  2026-12-07), **not** `909f3e61`, and it has no `logit_bias` (see `env.md`). Items 2–3 above
+  assumed `909f3e61`. For variant B: run the experiment on a `909f3e61` server, drop B, or
+  rebase `fix-5969` onto main ≥ #6285?

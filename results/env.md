@@ -26,10 +26,15 @@ Two servers share the same model dir (`~/.omlx/models`):
 | install        | base path     | port | code                                        | status 2026-12-13           |
 | -------------- | ------------- | ---- | ------------------------------------------- | --------------------------- |
 | oMLX.app 0.8.5 | `~/.omlx`     | 8123 | app bundle, build `261204110725-macos26-27` | down (last log 2026-12-04)  |
-| dev (PR #6108) | `~/.omlx-dev` | 8124 | `~/Development/omlx-909f3e61` (likely)      | down (shut down 2026-12-12) |
+| dev            | `~/.omlx-dev` | 8124 | `~/Development/omlx`, branch `fix-5969`     | up again 2026-12-13         |
 
-- Dev code: PR head `909f3e61` rebased on main `5872dbca` (2026-12-11). "Likely" = inferred from
-  the `backup-pre-909f3e61-2026-12-12` folder in `~/.omlx-dev`; not confirmed from a launch log.
+- ~~Dev code: PR head `909f3e61` … (likely)~~ — wrong guess. Confirmed 2026-12-13 from the
+  server process cwd: `~/Development/omlx`, branch `fix-5969` = main `7ddbe4bc` (2026-12-07) plus
+  uncommitted think-tag changes (`thinking.py`, `engine/*.py`, `request.py`). It has
+  `compile_qwen4_grammar` but **no `logit_bias`**. The `909f3e61` checkout (PR head on main
+  `5872dbca`, 2026-12-11) has both, but it isn't the one running.
+- `/v1/tokenize` on 8124 matches the offline tiktoken tokenization exactly
+  (`(let` `Ġ[{` `:` `keys` … `]}` … `)))`).
 - PR #6108 "fix(thinking): split channels on real think tokens, not quoted text": OPEN, head
   `909f3e61`. Older checkout `~/Development/omlx-6108` (`5dd2599b`, base `8572d09a`, 2026-12-08)
   predates `logit_bias`.
@@ -52,6 +57,9 @@ Two servers share the same model dir (`~/.omlx/models`):
 | `structured_outputs` / `guided_grammar` request    | yes       | yes                        |
 | `compile_qwen4_grammar` in `omlx/api/grammar.py`   | no        | yes (line 116)             |
 | `logit_bias`, `_MAX_LOGIT_BIAS_ENTRIES = 300`      | **no** — field silently ignored | yes (added in #6285) |
+
+(The column above is the `909f3e61` checkout. The running `fix-5969` server matches it on every
+row except `logit_bias`, which it lacks, like the app.)
 | `_load_model_suppress_tokens` in `scheduler.py`    | yes       | yes                        |
 | `/v1/tokenize` with `return_token_strs`            | yes       | yes                        |
 | xgrammar installed                                 | 0.2.9 (bundled) | yes (dev `.venv`)    |
