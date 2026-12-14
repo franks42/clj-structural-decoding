@@ -21,9 +21,15 @@
 
 (def root (str (fs/parent (fs/parent (fs/absolutize *file*)))))
 (def dev-dir (str (fs/home) "/Development"))
-(def url "http://127.0.0.1:8125/v1/chat/completions")
-(def server-log (str (fs/home) "/.omlx-exp/logs/exp-server.out"))
-(def runs-file (str root "/results/runs.edn"))
+;; --port 8124 switches to the dev server and its log; --out picks another runs file.
+(def server (atom {:url "http://127.0.0.1:8125/v1/chat/completions"
+                   :log (str (fs/home) "/.omlx-exp/logs/exp-server.out")}))
+(def servers {"8125" {:url "http://127.0.0.1:8125/v1/chat/completions"
+                      :log (str (fs/home) "/.omlx-exp/logs/exp-server.out")}
+              "8124" {:url "http://127.0.0.1:8124/v1/chat/completions"
+                      :log (str (fs/home) "/.omlx-dev/logs/server.log")}})
+(def runs-file-default (str root "/results/runs.edn"))
+(def runs-file runs-file-default)
 (def work-dir (str (fs/temp-dir) "/cljdelim-work"))
 
 (def orig "Qwen4-35B-A3B-oQ6e-mtp")
@@ -35,7 +41,11 @@
    "D"  {:model orig :grammar true}
    "C"  {:model (str orig "-cljdelim")}
    "C1" {:model (str orig "-cljdelim") :one-line true}
-   "C0" {:model (str orig "-cljdelim-nosup")}))
+   "C0" {:model (str orig "-cljdelim-nosup")}
+   ;; refactor-first: split the form into small helpers (checked against the repo's tests),
+   ;; then edit, replying with only the changed/added forms. Falls back to a direct edit (A)
+   ;; when the refactor does not keep behavior.
+   "R"  {:model orig :refactor true}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -200,7 +210,7 @@
         pristine (slurp (str dev-dir "/" repo "/" file))]
     (try
       (let [src (if form-str
-                  (z/root-string (z/replace (find-target pristine var) (rp/parse-string form-str)))
+                  (z/root-string (z/replace (find-target pristine var) (rp/parse-string-all form-str)))
                   pristine)]
         (spit path src)
         (let [script (str dir "/__check.clj")
@@ -247,12 +257,12 @@
     (:logit-bias variant-cfg) (assoc :logit_bias (into {} (map (fn [i] [(str i) (:logit-bias variant-cfg)]) @bias-ids)))
     (:grammar variant-cfg) (assoc :structured_outputs {:grammar @grammar})))
 
-(defn log-size [] (if (fs/exists? server-log) (fs/size server-log) 0))
+(defn log-size [] (let [l (:log @server)] (if (fs/exists? l) (fs/size l) 0)))
 
 (defn mtp-stats
   "MTP summary lines the server logged since byte offset off."
   [off]
-  (let [new (with-open [raf (java.io.RandomAccessFile. server-log "r")]
+  (let [new (with-open [raf (java.io.RandomAccessFile. ^String (:log @server) "r")]
               (let [len (.length raf) buf (byte-array (max 0 (- len off)))]
                 (.seek raf off) (.readFully raf buf) (String. buf "UTF-8")))
         ;; one request can log several segments (finish=parked ... then finish=stop): sum them.
@@ -277,7 +287,7 @@
 (defn call-model [body]
   (let [off (log-size)
         t0 (System/currentTimeMillis)
-        resp (http/post url {:headers {"content-type" "application/json"}
+        resp (http/post (:url @server) {:headers {"content-type" "application/json"}
                              :body (json/generate-string body)
                              :timeout 900000 :throw false})
         wall (- (System/currentTimeMillis) t0)
@@ -295,6 +305,114 @@
          :ttft (:time_to_first_token u) :gen-tps (:generation_tokens_per_second u)
          :model-load-s (:model_load_duration u) :total-time-s (:total_time u)
          :wall-ms wall :mtp (mtp-stats off)}))))
+
+;; ---------------------------------------------------------------------------
+;; variant R: refactor first, then edit the small pieces
+
+(def test-suites
+  {"canonical-edn" '[cedn.number-test cedn.order-test cedn.core-test cedn.emit-test cedn.error-test
+                     cedn.schema-test cedn.token-test cedn.reader-test cedn.xplatform-test]
+   "uuidv7.cljc"   '[uuidv7.core-test]})
+
+(def refactor-prompt
+  (str "You are a Clojure refactoring tool. You receive a namespace header and one top-level form. "
+       "Refactor it into smaller functions without changing its behavior: extract cohesive parts into "
+       "separate private helper functions (defn-), each short and doing one thing. Give helpers names "
+       "that are unlikely to clash with other vars in the namespace. Keep the original def name, "
+       "arities, docstring and reader conditionals (#?) for every platform. Reply with only the "
+       "Clojure forms: helpers first, the original-named form last. No prose, no Markdown code fences."))
+
+(def group-edit-prompt
+  (str "You are a Clojure form editor. You receive a namespace header, a group of top-level forms "
+       "(helper functions followed by a main form), and an instruction. Apply the instruction. Reply "
+       "with only the forms you change or add, each one complete. Do not repeat forms you leave "
+       "unchanged. Keep the def names of forms you change. Keep reader conditionals (#?) for every "
+       "platform. No prose, no explanations, no Markdown code fences."))
+
+(defn group-forms
+  "Top-level forms of s as [{:name :str}], or nil if s does not parse."
+  [s]
+  (try (vec (for [nd (non-ws (rp/parse-string-all s))] {:name (def-name nd) :str (n/string nd)}))
+       (catch Exception _ nil)))
+
+(defn group-str [forms] (str/join "\n\n" (map :str forms)))
+
+(defn merge-group
+  "Replace forms in group by def name with those in reply; new forms go before the main form."
+  [group reply]
+  (let [by-name (into {} (map (juxt :name identity) (filter :name reply)))
+        known (set (map :name group))
+        added (remove #(known (:name %)) reply)
+        replaced (mapv #(get by-name (:name %) %) group)]
+    (vec (concat (butlast replaced) added [(last replaced)]))))
+
+(defn behavior
+  "What the repo does with form-str in place of the target: task asserts + the repo's test suite."
+  [task form-str]
+  (-> (run-check (update task :check assoc :tests (get test-suites (:repo task))) form-str)
+      (select-keys [:evals? :asserts :tests :error])))
+
+(def baseline-behavior (memoize (fn [task] (behavior task nil))))
+
+(defn user-msg [task body]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))]
+    (str (ns-header src) "\n\n" body)))
+
+(defn chat [model system user temp]
+  (call-model {:model model :temperature temp :max_tokens 4096
+               :chat_template_kwargs {:enable_thinking false}
+               :messages [{:role "system" :content system} {:role "user" :content user}]}))
+
+(defn run-refactor-first [task cfg temp]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        r1 (chat (:model cfg) refactor-prompt (user-msg task (str "Form:\n" form)) temp)
+        s1 (strip-fences (:content r1))
+        group (when (delims-balanced? s1) (group-forms s1))
+        shape-ok? (and (seq group) (= (str (:var task)) (:name (last group))))
+        base (baseline-behavior task)
+        after (when shape-ok? (behavior task (group-str group)))
+        refactor-ok? (boolean (and shape-ok? (:evals? after)
+                                   (= (dissoc base :error) (dissoc after :error))))
+        step1 {:refactor-ok? refactor-ok?
+               :refactor-shape-ok? (boolean shape-ok?)
+               :refactor-behavior (when after (dissoc after :asserts))
+               :refactor-content (:content r1)
+               :refactor-tokens (:completion-tokens r1) :refactor-wall-ms (:wall-ms r1)
+               :refactor-finish (:finish-reason r1)
+               :n-helpers (when group (dec (count group)))
+               :main-lines (when shape-ok? (count (str/split-lines (:str (last group)))))
+               :orig-lines (count (str/split-lines form))}]
+    (if-not refactor-ok?
+      ;; fall back to a direct edit, as an agent would
+      (let [r2 (call-model (request-body task cfg temp false))
+            an (when (:content r2) (analyze (:content r2) (:var task)))
+            chk (when (:parses? an) (run-check task (:form-str an)))]
+        (merge (dissoc r2 :completion-tokens :wall-ms) step1 (dissoc an :form-str)
+               {:fallback true
+                :edit-tokens (:completion-tokens r2)
+                :completion-tokens (+ (or (:refactor-tokens step1) 0) (or (:completion-tokens r2) 0))
+                :wall-ms (+ (or (:wall-ms r1) 0) (or (:wall-ms r2) 0))}
+               (select-keys chk [:evals? :check-pass? :asserts :tests])
+               (when-let [e (:error chk)] {:check-error e})))
+      (let [r2 (chat (:model cfg) group-edit-prompt
+                     (user-msg task (str "Forms:\n" (group-str group) "\n\nInstruction: " (:instruction task)))
+                     temp)
+            s2 (strip-fences (:content r2))
+            reply (when (delims-balanced? s2) (group-forms s2))
+            merged (when (seq reply) (group-str (merge-group group reply)))
+            chk (when merged (run-check task merged))]
+        (merge (dissoc r2 :completion-tokens :wall-ms) step1
+               {:fallback false
+                :delims-balanced? (delims-balanced? s2)
+                :parses? (boolean (seq reply))
+                :n-reply-forms (count reply)
+                :reply-names (mapv :name reply)
+                :edit-tokens (:completion-tokens r2)
+                :completion-tokens (+ (or (:refactor-tokens step1) 0) (or (:completion-tokens r2) 0))
+                :wall-ms (+ (or (:wall-ms r1) 0) (or (:wall-ms r2) 0))}
+               (select-keys chk [:evals? :check-pass? :asserts :tests])
+               (when-let [e (:error chk)] {:check-error e}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; commands
@@ -352,25 +470,33 @@
             :let [k [v (:id t) s think?]] :when (not (done k))]
       (let [cfg (get run/variants v)
             temp (if (zero? s) 0.0 0.6)
-            res (try (call-model (request-body t cfg temp think?))
+            r? (:refactor cfg)
+            res (try (if r?
+                       (run-refactor-first t cfg temp)
+                       (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
-            an (when (:content res) (analyze (:content res) (:var t)))
+            an (when (and (not r?) (:content res)) (analyze (:content res) (:var t)))
             chk (when (:parses? an) (run-check t (:form-str an)))
             rec (merge {:variant v :task (:id t) :kind (:kind t) :sample s :temperature temp :think think?
-                        :model (:model cfg) :at (str (java.time.Instant/now))}
+                        :model (:model cfg) :at (str (java.time.Instant/now))
+                        :server (:url @server)}
                        res (dissoc an :form-str)
                        (select-keys chk [:evals? :check-pass? :asserts :tests])
                        (when-let [err (:error chk)] {:check-error err}))]
         (spit runs-file (str (pr-str rec) "\n") :append true)
-        (println (format "%-3s %-10s s%d %-5s parse=%-5s bal=%-5s eval=%-5s pass=%-5s tok=%-5s %.1fs mtp=%s"
-                         v (name (:id t)) s (if think? "think" "") (:parses? an) (:delims-balanced? an)
-                         (:evals? chk) (:check-pass? chk) (:completion-tokens res)
+        (println (format "%-3s %-10s s%d %-5s parse=%-5s bal=%-5s eval=%-5s pass=%-5s tok=%-5s %.1fs mtp=%s%s"
+                         v (name (:id t)) s (if think? "think" "") (:parses? (or an rec)) (:delims-balanced? (or an rec))
+                         (:evals? rec) (:check-pass? rec) (:completion-tokens res)
                          (/ (or (:wall-ms res) 0) 1000.0)
-                         (some-> (:mtp res) ((fn [m] (format "%.1ftok/cyc" (:tok-per-cycle m)))))))
+                         (some-> (:mtp res) ((fn [m] (format "%.1ftok/cyc" (or (:tok-per-cycle m) 0.0)))))
+                         (if r? (format " refactor-ok=%s helpers=%s main-lines=%s/%s" (:refactor-ok? res) (:n-helpers res)
+                                        (:main-lines res) (:orig-lines res)) "")))
         (flush)))))
 
 (let [[cmd & args] *command-line-args*
       opts (parse-args args)]
+  (when-let [port (:port opts)] (reset! server (or (get servers port) (throw (ex-info (str "unknown port " port) {})))))
+  (when-let [out (:out opts)] (alter-var-root #'runs-file (constantly (str root "/" out))))
   (case cmd
     "verify" (verify opts)
     "run" (run! opts)
