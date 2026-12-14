@@ -59,7 +59,9 @@
    ;; same, plus up to 2 syntax-only repair rounds (clj-kondo / parse / load problems) that do not
    ;; count against the logic rounds
    "T3K" {:model orig :t3 true :repair 2}
-   "T4K" {:model orig :t4 true :repair 2}))
+   "T4K" {:model orig :t4 true :repair 2}
+   ;; code first, tests after: recorded behavior reviewed against the criteria (see run-t5)
+   "T5" {:model orig :t5 true :repair 2}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -1425,6 +1427,194 @@
            (when-let [x (:error hidden)] {:check-error x}))))
 
 ;; ---------------------------------------------------------------------------
+;; variant T5: code first, tests after. The spec writer writes acceptance criteria; the coder
+;; iterates to code that lints and loads; then it writes example calls per criterion (inputs only,
+;; no expected values). The harness runs them on the old and the new code and records the results.
+;; The spec writer reviews that before/after table, plus existing repo tests that now fail, against
+;; the criteria (never the code), and approves or sends it back with reasons.
+
+(def observe-marker :observe-marker)
+
+(declare parse-observe-examples*)
+
+(defn parse-observe-examples
+  "[{:crit str :expr str}] from one [criterion expression] vector per line, or a problem string.
+  A reply cut off at the token limit keeps its complete examples; at most 25 are used."
+  [s]
+  (let [r (parse-observe-examples* s)]
+    (if (vector? r)
+      (vec (take 25 r))
+      (or (some (fn [n] (let [lines (str/split-lines (or s ""))
+                              r2 (when (< n (count lines)) (parse-observe-examples* (str/join "\n" (drop-last n lines))))]
+                          (when (and (vector? r2) (seq r2)) (vec (take 25 r2)))))
+                (range 1 40))
+          r))))
+
+(defn parse-observe-examples*
+  [s]
+  (try
+    (let [nodes (non-ws (rp/parse-string-all (or s "")))]
+      (if (empty? nodes)
+        "Your reply contains no examples."
+        (or (some (fn [[i nd]]
+                    (when-not (and (= :vector (n/tag nd)) (= 2 (count (non-ws nd))))
+                      (str "Example " (inc i) " is not a vector [criterion-number expression]: " (n/string nd))))
+                  (map-indexed vector nodes))
+            (vec (for [nd nodes :let [[c ex] (non-ws nd)]] {:crit (n/string c) :expr (n/string ex)})))))
+    (catch Exception ex (str "Your reply does not parse: " (ex-message ex)))))
+
+(defn observe-tests [examples]
+  (str/join "\n\n" (for [[i e] (map-indexed vector examples)]
+                     (str (format "(deftest obs-%02d\n  (is (= " (inc i)) observe-marker "\n         " (:expr e) ")))"))))
+
+(defn observe
+  "Run the examples against form-str (nil = current code). Returns {:loads? :error :results {i str}}."
+  [task form-str examples]
+  (let [run (tdd-run task form-str (observe-tests examples))
+        chunks (->> (str/split (or (:out run) "") #"\n\n(?=(?:FAIL|ERROR) in )")
+                    (keep (fn [c] (when-let [[_ kind nm] (re-find #"^(FAIL|ERROR) in \(obs-(\d+)\)" c)] [(parse-long nm) [kind c]])))
+                    (reduce (fn [m [k v]] (update m k #(or % v))) {}))
+        show (fn [[kind c]]
+               (let [a (second (re-find #"(?s)actual: (.*)" c))
+                     a (str/trim (first (str/split (or a "") #"\n\nRan \d+ tests")))]
+                 (if (= kind "FAIL")
+                   (let [v (second (re-find (re-pattern (str "(?s)^\\(not \\(= " observe-marker " (.*)\\)\\)$")) a))]
+                     (or v a))
+                   (str "throws " (first (str/split-lines a))
+                        (when-let [d (second (str/split-lines a))] (when (str/starts-with? d "{") (str " " d)))))))]
+    {:loads? (:loads? run) :error (short-paths task (:error run))
+     :results (into {} (for [i (range 1 (inc (count examples)))]
+                         [i (if-let [c (get chunks i)]
+                              (let [s (short-paths task (show c))] (subs s 0 (min 400 (count s))))
+                              (str "returns " observe-marker))]))}))
+
+(defn t5-examples-prompt [task]
+  (str "You have changed a Clojure function. Now show its behavior to the specification writer, who "
+       "checks it against the acceptance criteria but never sees your code. For each criterion write 1 "
+       "to 3 example calls with concrete inputs that show whether the criterion holds, including "
+       "boundaries and behavior that must stay the same; at most 20 examples in total. The harness runs every call on the old and on "
+       "the new code and shows both results. Reply with one EDN vector per line: "
+       "[criterion-number expression]. The expression may use let for setup; call private functions "
+       "through their var, e.g. (#'" (target-ns task) "/some-fn args). Do not write expected values. "
+       "No prose, no Markdown code fences. The expressions run in this namespace:\n" (tdd-ns-form task)))
+
+(def t5-review-prompt
+  (str "You are the specification writer for a change to a Clojure function; you wrote the acceptance "
+       "criteria. The coder has changed the function. You do not see the code. You see example calls "
+       "chosen by the coder, each with the criterion it demonstrates and its result on the old and on the "
+       "new code, and any existing repository tests that fail after the change. Check:\n"
+       "1. Every new result is what the instruction and the criteria require. Work each one out yourself.\n"
+       "2. Behavior that the instruction does not change has the same result before and after.\n"
+       "3. Every criterion is demonstrated by at least one example; an example that does not actually "
+       "show the criterion counts as missing.\n"
+       "4. Every failing existing test checks old behavior that the instruction deliberately changes; any "
+       "other failure is a regression.\n"
+       "If all hold, reply with the single word APPROVE. Otherwise reply REVISE on the first line, followed "
+       "by a numbered list of problems: the example, criterion or test, what is wrong, and what the result "
+       "should be. No other prose."))
+
+(defn run-t5 [task temp & [repair]]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        rel (related-tests task)
+        cr (write-criteria task form rel temp)
+        criteria (:content cr)
+        code-base [{:role "system" :content system-prompt}
+                   {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)
+                                                              "\n\nAcceptance criteria (from the specification writer):\n" criteria))}]
+        path (str dev-dir "/" (:repo task) "/" (:file task))
+        code-problem (fn [code]
+                       (let [{:keys [src offset-line]} (splice-text task code)
+                             lint (remove #((baseline-kondo task) ((juxt :type :message) %)) (kondo-errors src path))]
+                         (if (seq lint)
+                           {:kind :lint :text (str "clj-kondo reports errors in your form (line:col from the start of your reply):\n"
+                                                   (str/join "\n" (for [e lint] (str "- " (- (:row e) offset-line) ":" (:col e) " " (:message e)))))}
+                           (let [o (tdd-run task code "")]
+                             (when-not (:loads? o)
+                               {:kind :load :text (str "Loading the code fails: " (short-paths task (:error o)))})))))
+        opts {:repair repair :repair-request "Fix only these errors and change nothing else. Reply with the complete form."}]
+    (loop [msgs code-base k 0 steps [] prev-examples nil]
+      (let [c (fix-loop msgs temp 2 code-problem "Reply with the complete corrected form." opts)
+            code (:content c)
+            step {:code-rounds (:rounds c) :code-repair (:repair-rounds c) :code-tokens (:tokens c) :code-wall-ms (:wall-ms c)}]
+        (if (:problem c)
+          (let [steps (conj steps step)]
+            {:criteria criteria :content code :returned? false :abstain :code-does-not-load :steps steps})
+          (let [ex (fix-loop [{:role "system" :content (t5-examples-prompt task)}
+                              {:role "user" :content (user-msg task (str "Your changed form:\n" code
+                                                                         "\n\nInstruction: " (:instruction task)
+                                                                         "\n\nAcceptance criteria:\n" criteria
+                                                                         (when prev-examples
+                                                                           (str "\n\nYour examples from the previous round (keep, fix or extend them):\n" prev-examples))))}]
+                             temp 1
+                             (fn [reply]
+                               (let [es (parse-observe-examples reply)]
+                                 (cond
+                                   (string? es) es
+                                   :else
+                                   (let [lint (->> (kondo-errors (str (tdd-ns-form task) "\n\n" (observe-tests es)) (str path "/../" tdd-file))
+                                                   (remove #(#{:unresolved-namespace} (:type %))))]
+                                     (when (seq lint)
+                                       (str "clj-kondo reports errors in your examples:\n"
+                                            (str/join "\n" (map #(str "- " (:message %)) lint))))))))
+                             "Reply with the complete corrected list of examples."
+                             {:repair repair :repair-request "Fix only these errors and change nothing else. Reply with the complete list."})
+                es (parse-observe-examples (:content ex))
+                step (merge step {:ex-rounds (:rounds ex) :ex-repair (:repair-rounds ex) :ex-tokens (:tokens ex) :ex-wall-ms (:wall-ms ex)})]
+            (if (or (string? es) (:problem ex))
+              {:criteria criteria :content code :returned? false :abstain :no-valid-examples :steps (conj steps step)
+               :ex-problem (let [p (str (if (string? es) es (:problem ex)))] (subs p 0 (min 500 (count p))))
+               :ex-reply (let [p (str (:content ex))] (subs p 0 (min 1500 (count p))))}
+              (let [old (observe task nil es)
+                    new (observe task code es)
+                    suite (behavior task code)
+                    fails (new-failures task (:test-out suite))
+                    table (str/join "\n\n"
+                                    (for [[i e] (map-indexed vector es) :let [j (inc i)]]
+                                      (str "Example " j " (criterion " (:crit e) "): " (:expr e)
+                                           "\n  old code: " (if (:loads? old) (get-in old [:results j]) "(does not run)")
+                                           "\n  new code: " (if (:loads? new) (get-in new [:results j]) (str "(does not run: " (:error new) ")")))))
+                    res (call-model {:model orig :temperature temp :max_tokens 1500
+                                     :chat_template_kwargs {:enable_thinking false}
+                                     :messages [{:role "system" :content t5-review-prompt}
+                                                {:role "user" :content (user-msg task (str "Form (old code):\n" form
+                                                                                           "\n\nInstruction: " (:instruction task)
+                                                                                           "\n\nYour acceptance criteria:\n" criteria
+                                                                                           "\n\nExamples and results:\n" table
+                                                                                           "\n\nExisting repository tests that fail after the change:\n"
+                                                                                           (if (str/blank? fails) "(none)" fails)))}]})
+                    reply (str/trim (str (:content res)))
+                    approve? (boolean (re-find #"^APPROVE\b" reply))
+                    step (merge step {:n-examples (count es) :approve? approve? :review (subs reply 0 (min 800 (count reply)))
+                                      :n-new-suite-failures (count (re-seq #"(?m)^(?:FAIL|ERROR) in " (or fails "")))
+                                      :review-tokens (or (:completion-tokens res) 0) :review-wall-ms (or (:wall-ms res) 0)})
+                    steps (conj steps step)]
+                (cond
+                  approve? {:criteria criteria :content code :returned? true :steps steps :examples (:content ex) :table table}
+                  (>= k 2) {:criteria criteria :content code :returned? false :abstain :not-approved :steps steps
+                            :examples (:content ex) :table table}
+                  :else (recur (conj code-base {:role "assistant" :content code}
+                                     {:role "user" :content (str "The specification writer checked the behavior of your code "
+                                                                 "(not the code itself) and asks for changes:\n" reply
+                                                                 "\n\nReply with the complete corrected form.")})
+                               (inc k) steps (:content ex)))))))))))
+
+(defn run-t5* [task temp repair]
+  (let [r (run-t5 task temp repair)
+        an (analyze (or (:content r) "") (:var task))
+        hidden (when (:parses? an) (run-check task (:form-str an)))
+        steps (:steps r)
+        sum (fn [k] (reduce + (keep k steps)))]
+    (merge (dissoc r :steps) (dissoc an :form-str)
+           {:steps (mapv #(dissoc % :review) steps) :reviews (mapv :review steps)
+            :n-reviews (count (keep :review steps)) :n-approvals (count (filter :approve? steps))
+            :related-tests (mapv :name (related-tests task))
+            :completion-tokens (+ (sum :code-tokens) (sum :ex-tokens) (sum :review-tokens))
+            :wall-ms (+ (sum :code-wall-ms) (sum :ex-wall-ms) (sum :review-wall-ms))}
+           (select-keys hidden [:evals? :check-pass? :asserts :tests])
+           (when-let [x (:error hidden)] {:check-error x}))))
+
+;; ---------------------------------------------------------------------------
 ;; strict judge (no model calls): hidden check AND repo suite not worse than baseline AND no new
 ;; clj-kondo errors (kondo lints .cljc for both platforms; the checks themselves only run :clj/:bb).
 
@@ -1535,9 +1725,10 @@
                            (:t2 cfg) (run-t2 t temp)
                            (:t3 cfg) (run-t3 t temp (:repair cfg))
                            (:t4 cfg) (run-t4 t temp (:repair cfg))
+                           (:t5 cfg) (run-t5* t temp (:repair cfg))
                            :else (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
-            an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (not (:t3 cfg)) (not (:t4 cfg)) (:content res)) (analyze (:content res) (:var t)))
+            an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (not (:t3 cfg)) (not (:t4 cfg)) (not (:t5 cfg)) (:content res)) (analyze (:content res) (:var t)))
             chk (when (:parses? an) (run-check t (:form-str an)))
             rec (merge {:variant v :task (:id t) :kind (:kind t) :sample s :temperature temp :think think?
                         :model (:model cfg) :at (str (java.time.Instant/now))
@@ -1564,6 +1755,9 @@
                                (:t4 cfg) (format " contract=%s rounds=%s reviews=%s/%s examples=%s ref=%s disputes=%s changed=%s returned=%s %s"
                                                  (:contract-approved? res) (:contract-rounds res) (:n-approvals res) (:n-reviews res)
                                                  (:n-examples res) (:contract-pass-ref? res) (:n-disputes res) (:n-test-changes res)
+                                                 (:returned? res) (or (:abstain res) ""))
+                               (:t5 cfg) (format " reviews=%s/%s examples=%s returned=%s %s"
+                                                 (:n-approvals res) (:n-reviews res) (mapv :n-examples (:steps res))
                                                  (:returned? res) (or (:abstain res) ""))
                                (:t3 cfg) (format " rounds=%s reviews=%s/%s tests-ref=%s returned=%s %s"
                                                  (:coder-rounds res) (:n-approvals res) (:n-reviews res) (:new-tests-pass-ref? res)
