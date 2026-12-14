@@ -1,0 +1,150 @@
+# Report: delimiter tokenization & constrained decoding (Qwen4, local oMLX)
+
+Run of 2026-12-13, thinking off. 31 tasks × 4 samples (1 greedy + 3 at temperature 0.6) × 7
+variants = 868 requests. Raw data: `results/runs.edn`. Tables: `bb scripts/report.clj`.
+Server: oMLX `909f3e61` (PR #6108 head) on 127.0.0.1:8125, MTP on, DFlash off.
+
+## Variants
+
+| variant | what                                                                                  |
+| ------- | ------------------------------------------------------------------------------------- |
+| A       | baseline, original model                                                              |
+| A1      | baseline, form given and asked for on one line                                        |
+| B       | `logit_bias` −3 on the 128 pure delimiter-run tokens (`))`, `}))`, …)                 |
+| D       | grammar: exactly one balanced form (`scripts/clojure-form.ebnf`)                      |
+| C       | clone: split tokenizer (one token per delimiter) + `suppress_tokens` on all 4,275 merged |
+| C1      | C with one-line input/output                                                          |
+| C0      | split tokenizer only, no output ban (separates input effect from ban effect)          |
+
+## Quality, all samples
+
+| variant | check pass    | evals         | parses         | delim error   | single form    | hit token cap |
+| ------- | ------------- | ------------- | -------------- | ------------- | -------------- | ------------- |
+| A       | 103/124 (83%) | 118/124 (95%) | 122/124 (98%)  | 1/124 (1%)    | 119/124 (96%)  | 0/124         |
+| A1      | 108/124 (87%) | 116/124 (94%) | 117/124 (94%)  | 6/124 (5%)    | 117/124 (94%)  | 0/124         |
+| B       | 109/124 (88%) | 118/124 (95%) | 122/124 (98%)  | 2/124 (2%)    | 120/124 (97%)  | 0/124         |
+| D       | 108/124 (87%) | 121/124 (98%) | 124/124 (100%) | 0/124 (0%)    | 124/124 (100%) | 0/124         |
+| C       | 6/124 (5%)    | 9/124 (7%)    | 19/124 (15%)   | 108/124 (87%) | 15/124 (12%)   | 64/124 (52%)  |
+| C1      | 7/124 (6%)    | 9/124 (7%)    | 18/124 (15%)   | 99/124 (80%)  | 17/124 (14%)   | 61/124 (49%)  |
+| C0      | 65/124 (52%)  | 85/124 (69%)  | 99/124 (80%)   | 22/124 (18%)  | 97/124 (78%)   | 0/124         |
+
+Greedy only (n = 31): A 26, A1 27, B 27, D 27, C 2, C1 2, C0 17 check passes.
+
+## Quality per kind (check pass)
+
+| variant | small (n=40) | deep-nesting (n=64) | long-form (n=48) |
+| ------- | ------------ | ------------------- | ---------------- |
+| A       | 35 (88%)     | 51 (80%)            | 36 (75%)         |
+| A1      | 39 (98%)     | 58 (91%)            | 33 (69%)         |
+| B       | 38 (95%)     | 54 (84%)            | 36 (75%)         |
+| D       | 37 (93%)     | 54 (84%)            | 38 (79%)         |
+| C       | 1 (3%)       | 5 (8%)              | 1 (2%)           |
+| C1      | 3 (8%)       | 4 (6%)              | 0 (0%)           |
+| C0      | 29 (73%)     | 32 (50%)            | 6 (13%)          |
+
+Delimiter errors on long forms: A 0/48, A1 6/48, B 2/48, D 0/48, C0 19/48.
+"Long" means ≥ 30 lines (the repos have few forms over 40; the longest task is 88 lines).
+
+## Cost (means per request)
+
+| variant | prompt tok | cached tok | out tok | out tok (no cap) | wall s | tok/s | tok/cycle | MTP accept | copy accept |
+| ------- | ---------- | ---------- | ------- | ---------------- | ------ | ----- | --------- | ---------- | ----------- |
+| A       | 514        | 415        | 390     | 390              | 2.6    | 160   | 6.0       | 81%        | 92%         |
+| A1      | 443        | 352        | 300     | 300              | 1.8    | 178   | 6.6       | 93%        | 94%         |
+| B       | 514        | 439        | 387     | 387              | 2.5    | 167   | 6.4       | 91%        | 92%         |
+| D       | 514        | 509        | 373     | 373              | 2.5    | 152   | 5.9       | 80%        | 93%         |
+| C       | 539        | 434        | 2357    | 501              | 16.6   | 140   | 5.0       | 90%        | 91%         |
+| C1      | 467        | 371        | 2195    | 355              | 14.0   | 152   | 6.2       | 93%        | 96%         |
+| C0      | 539        | 434        | 366     | 366              | 3.0    | 138   | 3.5       | 83%        | 77%         |
+
+MTP was active on all 868 requests, including grammar (D) and the patched clones.
+
+## Thermal throttling (speed numbers are rough)
+
+The Mac was thermally throttled for most of the run (`llm-mon`: thermal heavy, CPU ~74 °C,
+GPU ~75 °C, 48–62 W; per-minute log in `results/thermal-thinkoff.tsv`). Memory pressure stayed
+normal and swap traffic was 0 throughout.
+
+| variant | ran (local time) | thermal during the run                          |
+| ------- | ---------------- | ----------------------------------------------- |
+| A       | 18:09–18:15      | throttled from 18:10:46                         |
+| A1      | 18:15–18:20      | throttled until 18:16:39, then moderate         |
+| B       | 18:20–18:26      | moderate, throttled from 18:22:30               |
+| D       | 18:26–18:32      | throttled                                       |
+| C       | 18:32–19:07      | throttled                                       |
+| C1      | 19:07–19:36      | throttled                                       |
+| C0      | 19:36–19:43      | throttled                                       |
+
+Effect on the results:
+
+- Pass/fail, parse and delimiter numbers are not affected by heat.
+- Token counts, tok/cycle and acceptance rates are not affected by heat.
+- tok/s and wall time are affected, unevenly: A1 and B partly ran unthrottled, later variants
+  did not. Differences under ~15% in tok/s should not be read as real.
+
+## Conclusions
+
+### H1: one token per delimiter — rejected
+
+Forcing one token per delimiter, without retraining, makes the model much worse, not better.
+
+- With the output ban (C, C1), check pass falls from 83% to 5–6%, delimiter errors rise from 1
+  to 99–108 of 124, and half the requests run to the 4,096-token cap.
+- Typical failure: the model drops a delimiter exactly where the original tokenizer would have
+  used a merged token, e.g. `tagged(bytes/inst/uuid)=10.` comes out as `…uuid=10.`, and then
+  it cannot recover the balance.
+- With split input but no ban (C0), it is still clearly worse than A: 65/124 against 103/124,
+  22 delimiter errors against 1, and the damage grows with length (long forms 6/48 against
+  36/48). So the non-canonical input alone hurts; the ban makes it much worse.
+- C0's MTP drafts also suffer: copy acceptance falls from 92% to 77%, tok/cycle from 6.0 to 3.5.
+
+The model has learned Clojure through the merged tokens. Phase 4 (a smarter split tokenizer)
+was conditional on C beating A, so it is not started.
+
+### H2: one-line input — mixed
+
+- It saves tokens: 23% fewer output tokens (300 against 390), 14% fewer prompt tokens, and
+  higher MTP acceptance (93% against 81%).
+- Quality overall is about the same as A (108 against 103 of 124, within noise).
+- But it is worse on long forms: 33/48 against 36/48 check pass and 6/48 against 0/48
+  delimiter errors, and it fails one long task completely (cedn-20, 0/4 against 4/4).
+- It is better on small and deep-nesting forms (97 against 86 of 104). This may be noise.
+
+Usable for short forms; for long forms keep the original layout.
+
+### H3: grammar-constrained decoding — confirmed, but there was little to fix
+
+- D produced 0 unbalanced outputs and 124/124 parsed, single forms. A had 1 delimiter error
+  and 2 unparseable outputs in 124, so the baseline was already close.
+- Check pass is 108/124 against 103/124 (within noise).
+- Speed cost is negligible with the balance-only grammar: same out tokens, 2.5 s per edit.
+  The handoff's full Clojure grammar cost 251 ms per token and was not usable
+  (`results/grammar-speed.md`).
+- The grammar only enforces one balanced form with correct strings/chars/comments; it does
+  not check Clojure syntax beyond that.
+
+### B: soft bias on delimiter runs
+
+109/124 check pass and 2 delimiter errors, against 103 and 1 for A: no measurable effect. The
+higher MTP acceptance (91% against 81%) is real in the data, cause unclear.
+
+## Limits
+
+- 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
+- Two repos only (uuidv7, canonical-edn); signet was not used.
+- The failures shared by every variant (uuid-03/04/06/07) are semantic errors on hard tasks,
+  not delimiter problems.
+- Thinking off only. The handoff's optional thinking-on rerun of the best two variants was
+  not done.
+- MTP only; DFlash2 was not tested (decision of 2026-12-13).
+
+## Open questions (handoff §9)
+
+- Does Qwen4 merge delimiters as much as Qwen3? Yes: 4,275 merged tokens against 5,339
+  (`results/phase1.md`).
+- DFlash2 with grammar and the patched tokenizer: not tested (MTP only). MTP stayed active on
+  every variant.
+- Does the model degrade with split tokenization? Yes, strongly (see H1). In the smoke tests C
+  also looped in thinking mode (`results/phase2.md`).
+- Does the prefix cache report cached tokens for the system prompt? Yes: 350–510 of 440–540
+  prompt tokens per request were cached.
