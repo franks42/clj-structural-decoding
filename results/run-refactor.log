@@ -1,0 +1,96 @@
+A   cedn-02    s0       parse=true  bal=true  eval=true  pass=true  tok=525   2.6s mtp=3.9tok/cyc
+A   cedn-02    s1       parse=true  bal=true  eval=true  pass=true  tok=545   1.7s mtp=7.5tok/cyc
+A   cedn-02    s2       parse=true  bal=true  eval=true  pass=true  tok=575   2.0s mtp=7.3tok/cyc
+A   cedn-02    s3       parse=true  bal=true  eval=true  pass=true  tok=528   2.3s mtp=3.9tok/cyc
+A   cedn-06    s0       parse=true  bal=true  eval=true  pass=true  tok=691   2.5s mtp=11.5tok/cyc
+A   cedn-06    s1       parse=true  bal=true  eval=true  pass=true  tok=691   2.2s mtp=11.5tok/cyc
+A   cedn-06    s2       parse=false bal=true  eval=null  pass=null  tok=692   2.2s mtp=11.4tok/cyc
+A   cedn-06    s3       parse=true  bal=true  eval=true  pass=true  tok=691   2.3s mtp=11.5tok/cyc
+A   cedn-07    s0       parse=true  bal=true  eval=true  pass=true  tok=666   2.5s mtp=11.1tok/cyc
+A   cedn-07    s1       parse=true  bal=true  eval=true  pass=true  tok=666   2.3s mtp=11.1tok/cyc
+A   cedn-07    s2       parse=true  bal=true  eval=true  pass=true  tok=666   2.4s mtp=10.4tok/cyc
+A   cedn-07    s3       parse=true  bal=true  eval=true  pass=true  tok=666   2.4s mtp=10.4tok/cyc
+A   cedn-08    s0       parse=true  bal=true  eval=true  pass=true  tok=875   3.5s mtp=11.7tok/cyc
+A   cedn-08    s1       parse=true  bal=true  eval=true  pass=true  tok=875   3.2s mtp=11.7tok/cyc
+A   cedn-08    s2       parse=true  bal=true  eval=true  pass=true  tok=875   3.1s mtp=11.7tok/cyc
+A   cedn-08    s3       parse=true  bal=true  eval=true  pass=true  tok=875   3.1s mtp=11.7tok/cyc
+A   cedn-09    s0       parse=true  bal=true  eval=true  pass=true  tok=818   3.3s mtp=10.2tok/cyc
+A   cedn-09    s1       parse=false bal=false eval=null  pass=null  tok=834   3.3s mtp=9.0tok/cyc
+A   cedn-09    s2       parse=true  bal=true  eval=true  pass=true  tok=818   3.2s mtp=10.4tok/cyc
+A   cedn-09    s3       parse=false bal=false eval=null  pass=null  tok=818   3.3s mtp=9.6tok/cyc
+A   cedn-10    s0       parse=true  bal=true  eval=true  pass=true  tok=932   3.9s mtp=11.8tok/cyc
+A   cedn-10    s1       parse=true  bal=true  eval=true  pass=true  tok=932   3.5s mtp=11.8tok/cyc
+A   cedn-10    s2       parse=true  bal=true  eval=true  pass=true  tok=932   3.5s mtp=11.8tok/cyc
+A   cedn-10    s3       parse=true  bal=true  eval=true  pass=true  tok=932   3.5s mtp=11.8tok/cyc
+A   cedn-11    s0       parse=true  bal=true  eval=true  pass=true  tok=932   4.0s mtp=12.0tok/cyc
+A   cedn-11    s1       parse=true  bal=true  eval=true  pass=true  tok=932   3.5s mtp=12.0tok/cyc
+A   cedn-11    s2       parse=true  bal=true  eval=true  pass=true  tok=932   3.4s mtp=12.0tok/cyc
+A   cedn-11    s3       parse=true  bal=true  eval=true  pass=true  tok=932   3.4s mtp=12.0tok/cyc
+A   cedn-14    s0       parse=true  bal=true  eval=true  pass=true  tok=498   2.2s mtp=6.5tok/cyc
+A   cedn-14    s1       parse=true  bal=true  eval=true  pass=true  tok=498   2.1s mtp=6.5tok/cyc
+A   cedn-14    s2       parse=true  bal=true  eval=true  pass=true  tok=498   2.1s mtp=6.5tok/cyc
+A   cedn-14    s3       parse=true  bal=true  eval=true  pass=true  tok=508   2.7s mtp=4.2tok/cyc
+A   cedn-20    s0       parse=true  bal=true  eval=true  pass=true  tok=356   1.5s mtp=8.5tok/cyc
+A   cedn-20    s1       parse=true  bal=true  eval=true  pass=true  tok=356   1.4s mtp=8.5tok/cyc
+A   cedn-20    s2       parse=true  bal=true  eval=true  pass=true  tok=356   1.4s mtp=8.5tok/cyc
+A   cedn-20    s3       parse=true  bal=true  eval=true  pass=true  tok=356   1.4s mtp=8.5tok/cyc
+A   uuid-04    s0       parse=true  bal=true  eval=false pass=false tok=574   2.4s mtp=9.9tok/cyc
+A   uuid-04    s1       parse=true  bal=true  eval=true  pass=true  tok=578   2.6s mtp=5.8tok/cyc
+A   uuid-04    s2       parse=true  bal=true  eval=false pass=false tok=573   2.2s mtp=9.9tok/cyc
+A   uuid-04    s3       parse=true  bal=true  eval=false pass=false tok=572   2.1s mtp=10.1tok/cyc
+A   uuid-06    s0       parse=true  bal=true  eval=true  pass=false tok=497   2.3s mtp=6.9tok/cyc
+A   uuid-06    s1       parse=true  bal=true  eval=true  pass=false tok=497   2.1s mtp=6.8tok/cyc
+A   uuid-06    s2       parse=true  bal=true  eval=true  pass=false tok=497   2.1s mtp=7.0tok/cyc
+A   uuid-06    s3       parse=true  bal=true  eval=true  pass=false tok=518   2.3s mtp=6.3tok/cyc
+A   uuid-07    s0       parse=true  bal=true  eval=true  pass=false tok=812   4.3s mtp=5.2tok/cyc
+A   uuid-07    s1       parse=false bal=false eval=null  pass=null  tok=952   4.6s mtp=6.0tok/cyc
+A   uuid-07    s2       parse=true  bal=true  eval=true  pass=true  tok=956   4.6s mtp=5.9tok/cyc
+A   uuid-07    s3       parse=true  bal=true  eval=true  pass=false tok=978   5.3s mtp=4.7tok/cyc
+R   cedn-02    s0       parse=true  bal=true  eval=true  pass=true  tok=1113  6.9s mtp=2.9tok/cyc refactor-ok=false helpers=3 main-lines=7/54
+R   cedn-02    s1       parse=true  bal=true  eval=true  pass=true  tok=1111  6.8s mtp=2.7tok/cyc refactor-ok=false helpers=3 main-lines=7/54
+R   cedn-02    s2       parse=true  bal=true  eval=true  pass=true  tok=1111  7.1s mtp=2.9tok/cyc refactor-ok=false helpers=3 main-lines=7/54
+R   cedn-02    s3       parse=true  bal=true  eval=true  pass=true  tok=1164  6.3s mtp=6.4tok/cyc refactor-ok=false helpers=3 main-lines=7/54
+R   cedn-06    s0       parse=true  bal=true  eval=true  pass=true  tok=1387  7.7s mtp=11.2tok/cyc refactor-ok=false helpers=null main-lines=null/88
+R   cedn-06    s1       parse=true  bal=true  eval=true  pass=true  tok=1398  7.6s mtp=11.2tok/cyc refactor-ok=false helpers=null main-lines=null/88
+R   cedn-06    s2       parse=true  bal=true  eval=true  pass=true  tok=1548  10.5s mtp=11.2tok/cyc refactor-ok=false helpers=null main-lines=null/88
+R   cedn-06    s3       parse=true  bal=true  eval=false pass=false tok=774   5.2s mtp=2.7tok/cyc refactor-ok=true helpers=3 main-lines=64/88
+R   cedn-07    s0       parse=true  bal=true  eval=true  pass=true  tok=1362  8.1s mtp=10.8tok/cyc refactor-ok=false helpers=null main-lines=null/88
+R   cedn-07    s1       parse=true  bal=true  eval=true  pass=true  tok=1436  9.3s mtp=10.8tok/cyc refactor-ok=false helpers=5 main-lines=50/88
+R   cedn-07    s2       parse=true  bal=true  eval=true  pass=true  tok=1463  9.4s mtp=10.8tok/cyc refactor-ok=false helpers=null main-lines=null/88
+R   cedn-07    s3       parse=true  bal=true  eval=true  pass=true  tok=897   7.0s mtp=4.4tok/cyc refactor-ok=true helpers=4 main-lines=58/88
+R   cedn-08    s0       parse=true  bal=true  eval=true  pass=true  tok=1537  13.1s mtp=8.7tok/cyc refactor-ok=true helpers=5 main-lines=19/53
+R   cedn-08    s1       parse=true  bal=true  eval=true  pass=true  tok=2029  15.2s mtp=11.0tok/cyc refactor-ok=false helpers=5 main-lines=18/53
+R   cedn-08    s2       parse=true  bal=true  eval=true  pass=true  tok=1959  15.0s mtp=11.0tok/cyc refactor-ok=false helpers=5 main-lines=17/53
+R   cedn-08    s3       parse=true  bal=true  eval=true  pass=true  tok=2007  15.1s mtp=11.2tok/cyc refactor-ok=false helpers=5 main-lines=21/53
+R   cedn-09    s0       parse=true  bal=true  eval=true  pass=true  tok=1741  14.7s mtp=7.6tok/cyc refactor-ok=true helpers=5 main-lines=19/53
+R   cedn-09    s1       parse=true  bal=true  eval=true  pass=false tok=1506  13.9s mtp=8.6tok/cyc refactor-ok=true helpers=5 main-lines=17/53
+R   cedn-09    s2       parse=true  bal=true  eval=true  pass=true  tok=1828  14.0s mtp=9.6tok/cyc refactor-ok=false helpers=5 main-lines=18/53
+R   cedn-09    s3       parse=true  bal=true  eval=true  pass=true  tok=1747  14.8s mtp=6.0tok/cyc refactor-ok=true helpers=5 main-lines=21/53
+R   cedn-10    s0       parse=true  bal=true  eval=true  pass=true  tok=2194  16.6s mtp=11.4tok/cyc refactor-ok=false helpers=9 main-lines=35/69
+R   cedn-10    s1       parse=true  bal=true  eval=true  pass=true  tok=1946  14.8s mtp=11.4tok/cyc refactor-ok=false helpers=7 main-lines=42/69
+R   cedn-10    s2       parse=true  bal=true  eval=true  pass=true  tok=2208  16.8s mtp=11.4tok/cyc refactor-ok=false helpers=10 main-lines=24/69
+R   cedn-10    s3       parse=true  bal=true  eval=true  pass=true  tok=2298  17.9s mtp=11.4tok/cyc refactor-ok=false helpers=9 main-lines=21/69
+R   cedn-11    s0       parse=true  bal=true  eval=true  pass=true  tok=2194  16.5s mtp=11.4tok/cyc refactor-ok=false helpers=9 main-lines=35/69
+R   cedn-11    s1       parse=true  bal=true  eval=true  pass=true  tok=2108  15.9s mtp=11.7tok/cyc refactor-ok=false helpers=6 main-lines=35/69
+R   cedn-11    s2       parse=true  bal=true  eval=true  pass=true  tok=2117  16.0s mtp=11.4tok/cyc refactor-ok=false helpers=7 main-lines=31/69
+R   cedn-11    s3       parse=true  bal=true  eval=true  pass=true  tok=2030  13.5s mtp=11.4tok/cyc refactor-ok=false helpers=6 main-lines=52/69
+R   cedn-14    s0       parse=true  bal=true  eval=true  pass=true  tok=1207  9.0s mtp=7.2tok/cyc refactor-ok=true helpers=6 main-lines=4/38
+R   cedn-14    s1       parse=true  bal=true  eval=true  pass=false tok=813   6.1s mtp=7.9tok/cyc refactor-ok=true helpers=5 main-lines=21/38
+R   cedn-14    s2       parse=true  bal=true  eval=true  pass=true  tok=926   7.7s mtp=5.6tok/cyc refactor-ok=true helpers=10 main-lines=19/38
+R   cedn-14    s3       parse=true  bal=true  eval=true  pass=false tok=730   6.4s mtp=5.4tok/cyc refactor-ok=true helpers=6 main-lines=10/38
+R   cedn-20    s0       parse=true  bal=true  eval=true  pass=true  tok=809   5.7s mtp=6.1tok/cyc refactor-ok=true helpers=10 main-lines=20/32
+R   cedn-20    s1       parse=true  bal=true  eval=true  pass=true  tok=543   4.2s mtp=3.2tok/cyc refactor-ok=true helpers=10 main-lines=20/32
+R   cedn-20    s2       parse=true  bal=true  eval=true  pass=true  tok=782   5.4s mtp=6.9tok/cyc refactor-ok=true helpers=10 main-lines=20/32
+R   cedn-20    s3       parse=true  bal=true  eval=true  pass=true  tok=812   5.5s mtp=7.0tok/cyc refactor-ok=true helpers=10 main-lines=20/32
+R   uuid-04    s0       parse=true  bal=true  eval=false pass=false tok=1331  9.4s mtp=9.3tok/cyc refactor-ok=false helpers=4 main-lines=16/32
+R   uuid-04    s1       parse=true  bal=true  eval=true  pass=true  tok=910   7.4s mtp=5.6tok/cyc refactor-ok=true helpers=4 main-lines=14/32
+R   uuid-04    s2       parse=true  bal=true  eval=true  pass=true  tok=1056  8.2s mtp=5.0tok/cyc refactor-ok=true helpers=3 main-lines=19/32
+R   uuid-04    s3       parse=true  bal=true  eval=true  pass=true  tok=859   7.1s mtp=5.6tok/cyc refactor-ok=true helpers=3 main-lines=14/32
+R   uuid-06    s0       parse=true  bal=true  eval=true  pass=false tok=1410  10.8s mtp=6.8tok/cyc refactor-ok=false helpers=null main-lines=null/31
+R   uuid-06    s1       parse=true  bal=true  eval=true  pass=false tok=1366  11.0s mtp=6.7tok/cyc refactor-ok=true helpers=2 main-lines=12/31
+R   uuid-06    s2       parse=false bal=false eval=null  pass=null  tok=743   5.9s mtp=5.4tok/cyc refactor-ok=true helpers=2 main-lines=9/31
+R   uuid-06    s3       parse=true  bal=true  eval=true  pass=true  tok=783   6.3s mtp=3.9tok/cyc refactor-ok=true helpers=3 main-lines=7/31
+R   uuid-07    s0       parse=true  bal=true  eval=true  pass=false tok=1569  12.6s mtp=3.6tok/cyc refactor-ok=false helpers=4 main-lines=16/32
+R   uuid-07    s1       parse=true  bal=true  eval=true  pass=true  tok=1377  10.9s mtp=4.6tok/cyc refactor-ok=true helpers=4 main-lines=16/32
+R   uuid-07    s2       parse=true  bal=true  eval=true  pass=true  tok=1304  10.4s mtp=4.5tok/cyc refactor-ok=true helpers=3 main-lines=19/32
+R   uuid-07    s3       parse=true  bal=true  eval=true  pass=true  tok=1534  11.7s mtp=5.0tok/cyc refactor-ok=true helpers=3 main-lines=14/32

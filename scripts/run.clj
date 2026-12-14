@@ -5,6 +5,7 @@
 ;;   bb scripts/run.clj run [--variants A,B] [--tasks id,id] [--samples 3] [--think on]
 ;;                                                        ; appends to results/runs.edn, skips runs already there
 ;;   bb scripts/run.clj run-r1 --port 8124 --out results/runs-refactor.edn  ; R1 edits on R's refactors
+;;   bb scripts/run.clj run-r2 --port 8124 --out results/runs-refactor.edn [--rounds 2]  ; R + kondo/test repair rounds
 ;;   bb scripts/run.clj show-prompt <task-id> [variant]  ; print the messages a variant would send
 ;;
 ;; Server: experiment oMLX on 127.0.0.1:8125 (scripts/exp-server.sh).
@@ -198,8 +199,11 @@
        "])\n"
        (when (seq tests)
          (str "  (require 'clojure.test " (str/join " " (map #(str "'" %) tests)) ")\n"
-              "  (swap! __res assoc :tests (select-keys (binding [clojure.test/*test-out* (java.io.StringWriter.)]\n"
-              "    (clojure.test/run-tests " (str/join " " (map #(str "'" %) tests)) ")) [:test :pass :fail :error]))\n"))
+              "  (let [w (java.io.StringWriter.)]\n"
+              "    (swap! __res assoc :tests (select-keys (binding [clojure.test/*test-out* w]\n"
+              "      (clojure.test/run-tests " (str/join " " (map #(str "'" %) tests)) ")) [:test :pass :fail :error])\n"
+              "      :test-out (let [s (str w) i (or (some #(clojure.string/index-of s %) [\"FAIL in\" \"ERROR in\"]) 0)]\n"
+              "                  (subs s i (min (count s) (+ i 1500))))))\n"))
        ")\n"
        "(println \"RESULT\" (pr-str @__res))\n"))
 
@@ -351,7 +355,7 @@
   "What the repo does with form-str in place of the target: task asserts + the repo's test suite."
   [task form-str]
   (-> (run-check (update task :check assoc :tests (get test-suites (:repo task))) form-str)
-      (select-keys [:evals? :asserts :tests :error])))
+      (select-keys [:evals? :asserts :tests :error :test-out])))
 
 (def baseline-behavior (memoize (fn [task] (behavior task nil))))
 
@@ -374,10 +378,10 @@
         base (baseline-behavior task)
         after (when shape-ok? (behavior task (group-str group)))
         refactor-ok? (boolean (and shape-ok? (:evals? after)
-                                   (= (dissoc base :error) (dissoc after :error))))
+                                   (= (dissoc base :error :test-out) (dissoc after :error :test-out))))
         step1 {:refactor-ok? refactor-ok?
                :refactor-shape-ok? (boolean shape-ok?)
-               :refactor-behavior (when after (dissoc after :asserts))
+               :refactor-behavior (when after (dissoc after :asserts :test-out))
                :refactor-content (:content r1)
                :refactor-tokens (:completion-tokens r1) :refactor-wall-ms (:wall-ms r1)
                :refactor-finish (:finish-reason r1)
@@ -461,6 +465,132 @@
         (println (format "R1  %-10s s%d parse=%-5s bal=%-5s eval=%-5s pass=%-5s edit-tok=%-5s %.1fs"
                          (name (:id t)) (:sample r) (:parses? rec) (:delims-balanced? rec) (:evals? rec)
                          (:check-pass? rec) (:edit-tokens rec) (/ (or (:wall-ms rec) 0) 1000.0)))
+        (flush)))))
+
+;; variant R2: R plus up to 2 repair rounds for a refactor that fails its checks.
+;; Problems fed back: new clj-kondo errors (linted in the real file, so the ns context is there),
+;; else the behavior difference (load error or failing test output).
+
+(defn kondo-errors
+  "clj-kondo errors for file text src, linted as path (for ns/lang)."
+  [src path]
+  (let [res (p/shell {:in src :out :string :err :string :continue true}
+                     "clj-kondo" "--lint" "-" "--filename" path
+                     "--config" "{:output {:format :edn}}")
+        findings (try (:findings (edn/read-string (:out res))) (catch Exception _ nil))]
+    (->> findings (filter #(= :error (:level %)))
+         (map #(select-keys % [:row :col :type :message])))))
+
+(defn splice-text
+  "File text with the target form replaced by text (string level: works for unbalanced text)."
+  [task text]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        i (str/index-of src form)]
+    {:src (str (subs src 0 i) text (subs src (+ i (count form))))
+     :offset-line (count (filter #(= \newline %) (subs src 0 i)))}))
+
+(def baseline-kondo
+  (memoize (fn [task] (set (map (juxt :type :message)
+                                (kondo-errors (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+                                              (str dev-dir "/" (:repo task) "/" (:file task))))))))
+
+(defn refactor-problems
+  "nil if the refactor text s is accepted, else a description of what is wrong."
+  [task s]
+  (let [{:keys [src offset-line]} (splice-text task s)
+        path (str dev-dir "/" (:repo task) "/" (:file task))
+        new-errs (remove #((baseline-kondo task) ((juxt :type :message) %)) (kondo-errors src path))
+        group (when (delims-balanced? s) (group-forms s))]
+    (cond
+      (seq new-errs)
+      {:kind :lint
+       :text (str "clj-kondo reports errors in your forms (line:col counted from the start of your reply):\n"
+                  (str/join "\n" (for [e new-errs]
+                                   (str "- " (- (:row e) offset-line) ":" (:col e) " " (:message e)))))}
+
+      (not (and (seq group) (= (str (:var task)) (:name (last group)))))
+      {:kind :shape
+       :text (str "Your reply must be the helper forms followed by the form named " (:var task) ", last.")}
+
+      :else
+      (let [base (baseline-behavior task)
+            after (behavior task (group-str group))]
+        (when-not (and (:evals? after) (= (dissoc base :error :test-out) (dissoc after :error :test-out)))
+          {:kind :behavior
+           :text (str "The refactor changes behavior.\n"
+                      (if-not (:evals? after)
+                        (str "Loading the namespace fails: " (:error after))
+                        (str "Before: tests " (pr-str (:tests base)) ", asserts " (pr-str (:asserts base)) "\n"
+                             "After:  tests " (pr-str (:tests after)) ", asserts " (pr-str (:asserts after))
+                             (when (seq (:test-out after))
+                               (str "\nFirst failures:\n"
+                                    (str/replace (:test-out after) (str (fs/canonicalize work-dir) "/" (:repo task) "/") ""))))))})))))
+
+(defn run-r2
+  "Repair rounds on R record r's refactor, then the R edit step."
+  [task r max-rounds]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        temp (:temperature r)
+        msgs [{:role "system" :content refactor-prompt}
+              {:role "user" :content (user-msg task (str "Form:\n" form))}]]
+    (loop [content (:refactor-content r) msgs msgs round 0 rounds [] tokens (:refactor-tokens r) wall (:refactor-wall-ms r)]
+      (let [s (strip-fences content)
+            prob (refactor-problems task s)]
+        (if (and prob (< round max-rounds))
+          (let [msgs (conj msgs {:role "assistant" :content content}
+                           {:role "user" :content (str (:text prob) "\n\nReply with the complete corrected group of forms, helpers first, " (:var task) " last.")})
+                res (call-model {:model orig :temperature temp :max_tokens 4096
+                                 :chat_template_kwargs {:enable_thinking false} :messages msgs})]
+            (recur (:content res) msgs (inc round) (conj rounds {:problem (:kind prob) :tokens (:completion-tokens res)})
+                   (+ tokens (or (:completion-tokens res) 0)) (+ wall (or (:wall-ms res) 0))))
+          (let [group (when-not prob (group-forms s))
+                base {:repair-rounds (count rounds) :repairs rounds :refactor-ok? (nil? prob)
+                      :final-problem (:kind prob) :final-problem-text (some-> (:text prob) (subs 0 (min 600 (count (:text prob)))))
+                      :refactor-tokens tokens :refactor-wall-ms wall :refactor-content content
+                      :n-helpers (when group (dec (count group)))}]
+            (if-not group
+              ;; still broken: same fallback as R (direct edit); reuse R's fallback result
+              (merge (select-keys r [:content :edit-tokens :parses? :delims-balanced? :evals? :check-pass? :asserts :tests :check-error])
+                     base {:fallback true
+                           :completion-tokens (+ tokens (or (:edit-tokens r) 0))
+                           :wall-ms (+ wall (- (or (:wall-ms r) 0) (or (:refactor-wall-ms r) 0)))})
+              (let [r2 (chat orig group-edit-prompt
+                             (user-msg task (str "Forms:\n" (group-str group) "\n\nInstruction: " (:instruction task)))
+                             temp)
+                    s2 (strip-fences (:content r2))
+                    reply (when (delims-balanced? s2) (group-forms s2))
+                    merged (when (seq reply) (group-str (merge-group group reply)))
+                    chk (when merged (run-check task merged))]
+                (merge (dissoc r2 :completion-tokens :wall-ms) base
+                       {:fallback false
+                        :delims-balanced? (delims-balanced? s2) :parses? (boolean (seq reply))
+                        :reply-names (mapv :name reply) :edit-tokens (:completion-tokens r2)
+                        :completion-tokens (+ tokens (or (:completion-tokens r2) 0))
+                        :wall-ms (+ wall (or (:wall-ms r2) 0))}
+                       (select-keys chk [:evals? :check-pass? :asserts :tests])
+                       (when-let [e (:error chk)] {:check-error e}))))))))))
+
+(defn run-r2! [{:keys [rounds]}]
+  (let [max-rounds (parse-long (or rounds "2"))
+        rs (->> (str/split-lines (slurp runs-file)) (remove str/blank?) (map edn/read-string))
+        tasks (into {} (map (juxt :id identity) (load-tasks)))
+        done (done-keys)]
+    (doseq [r rs :when (= "R" (:variant r))
+            :let [t (tasks (:task r)) k ["R2" (:id t) (:sample r) false]] :when (not (done k))]
+      (let [res (if (:refactor-ok? r)
+                  ;; nothing to repair: R2 = R
+                  (assoc (dissoc r :variant :at) :repair-rounds 0 :repairs [])
+                  (try (run-r2 t r max-rounds) (catch Exception ex {:error (str "r2: " (ex-message ex))})))
+            rec (merge {:variant "R2" :task (:id t) :kind (:kind t) :sample (:sample r)
+                        :temperature (:temperature r) :think false :model orig
+                        :at (str (java.time.Instant/now)) :server (:url @server)}
+                       res)]
+        (spit runs-file (str (pr-str rec) "\n") :append true)
+        (println (format "R2  %-10s s%d refactor-ok=%-5s rounds=%s %s pass=%-5s tok=%s"
+                         (name (:id t)) (:sample r) (:refactor-ok? rec) (:repair-rounds rec)
+                         (mapv :problem (:repairs rec)) (:check-pass? rec) (:completion-tokens rec)))
         (flush)))))
 
 ;; ---------------------------------------------------------------------------
@@ -550,6 +680,7 @@
     "verify" (verify opts)
     "run" (run! opts)
     "run-r1" (run-r1! opts)
+    "run-r2" (run-r2! opts)
     "show-prompt" (let [[id v] (:pos opts)
                         t (first (select-tasks (load-tasks) [id]))]
                     (doseq [m (messages t (get variants (or v "A")))]
