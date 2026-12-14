@@ -148,3 +148,9 @@ higher MTP acceptance (91% against 81%) is real in the data, cause unclear.
   also looped in thinking mode (`results/phase2.md`).
 - Does the prefix cache report cached tokens for the system prompt? Yes: 350–510 of 440–540
   prompt tokens per request were cached.
+
+## Open questions for Frank
+
+- Push to the remote? The handoff counts pushing as part of done.
+- Stop the experiment server on 8125 (frees ~46 GB; 8124 reloads Qwen4 on its next request)?
+- Run the optional thinking-on rerun of A and D (~250 requests, longer per request)?
