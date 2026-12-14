@@ -52,7 +52,10 @@
    ;; test-driven: tests first, then edit until green; abstain otherwise (see run-tdd)
    "T"  {:model orig :tdd true}
    ;; spec writer / coder / blind dispute judge (see run-t2)
-   "T2" {:model orig :t2 true}))
+   "T2" {:model orig :t2 true}
+   ;; acceptance criteria in prose; coder writes the tests (see run-t3 / run-t4)
+   "T3" {:model orig :t3 true}
+   "T4" {:model orig :t4 true}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -1016,6 +1019,27 @@
                  :fix-reduced-ref-failures? (boolean wrong?)}
          :spec2 (when (and spec2 (nil? spec2-problem)) spec2)}))))
 
+(defn implement-with-disputes
+  "Coder on spec (3 rounds), then up to 2 dispute rounds. Returns [final-coder spec-final rounds]."
+  [task form spec temp]
+  ;; coder, then up to 2 dispute rounds (each: dispute, blind judge, coder again if a test changed)
+  (loop [c (run-coder task form spec temp 3) spec spec rounds [] k 0 kept []]
+    (if (and (< k 2) (#{:tests :suite} (:kind (:problem c))))
+      (let [d (dispute-round task form spec c temp kept)
+            c2 (when (:spec2 d) (run-coder task form (:spec2 d) temp 3))
+            ;; a coder run is only counted once: after a KEEP the same run is disputed again
+            new-run? (not (:kept-run? c))
+            rounds (conj rounds (merge (when new-run? {:coder-rounds (:rounds c) :coder-log (:log c) :coder-tokens (:tokens c) :coder-wall-ms (:wall-ms c)})
+                                       (dissoc (:dispute d) :dispute-reply)
+                                       (:judge d)))]
+        (cond
+          c2 (recur c2 (:spec2 d) rounds (inc k) kept)
+          (get-in d [:judge :judge-keep?]) (recur (assoc c :kept-run? true) spec rounds (inc k) (conj kept (get-in d [:dispute :disputed])))
+          :else [c spec rounds]))
+      [c spec (conj rounds (merge {:final true}
+                                   (when-not (:kept-run? c)
+                                     {:coder-rounds (:rounds c) :coder-log (:log c) :coder-tokens (:tokens c) :coder-wall-ms (:wall-ms c)})))])))
+
 (defn run-t2 [task temp]
   (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
         form (z/string (find-target src (:var task)))
@@ -1036,22 +1060,7 @@
       (let [ref1 (try (tests-on-reference task spec) (catch Exception ex {:ref-error (ex-message ex)}))
             ;; coder, then up to 2 dispute rounds (each: dispute, blind judge, coder again if a test changed)
             [final spec-final rounds]
-            (loop [c (run-coder task form spec temp 3) spec spec rounds [] k 0 kept []]
-              (if (and (< k 2) (#{:tests :suite} (:kind (:problem c))))
-                (let [d (dispute-round task form spec c temp kept)
-                      c2 (when (:spec2 d) (run-coder task form (:spec2 d) temp 3))
-                      ;; a coder run is only counted once: after a KEEP the same run is disputed again
-                      new-run? (not (:kept-run? c))
-                      rounds (conj rounds (merge (when new-run? {:coder-rounds (:rounds c) :coder-log (:log c) :coder-tokens (:tokens c) :coder-wall-ms (:wall-ms c)})
-                                                 (dissoc (:dispute d) :dispute-reply)
-                                                 (:judge d)))]
-                  (cond
-                    c2 (recur c2 (:spec2 d) rounds (inc k) kept)
-                    (get-in d [:judge :judge-keep?]) (recur (assoc c :kept-run? true) spec rounds (inc k) (conj kept (get-in d [:dispute :disputed])))
-                    :else [c spec rounds]))
-                [c spec (conj rounds (merge {:final true}
-                                             (when-not (:kept-run? c)
-                                               {:coder-rounds (:rounds c) :coder-log (:log c) :coder-tokens (:tokens c) :coder-wall-ms (:wall-ms c)})))]))
+            (implement-with-disputes task form spec temp)
             returned? (nil? (:problem final))
             an (analyze (:content final) (:var task))
             hidden (when (:parses? an) (run-check task (:form-str an)))
@@ -1071,6 +1080,328 @@
                 :completion-tokens tok :wall-ms wall}
                (select-keys hidden [:evals? :check-pass? :asserts :tests])
                (when-let [x (:error hidden)] {:check-error x}))))))
+
+;; ---------------------------------------------------------------------------
+;; variants T3 and T4: the spec writer writes acceptance criteria in prose only; the coder writes
+;; the tests. Both keep the spec writer away from implementation code.
+;;  T4 (contract first): the coder proposes a signature and [expression expected] examples before
+;;      any code exists; the spec writer approves or sends it back; the harness turns the approved
+;;      examples into tests the coder cannot change; then the coder implements, with the T2
+;;      dispute step for examples that prove wrong.
+;;  T3 (review after): the coder writes code and tests together until green; the spec writer then
+;;      reviews the tests (and their output on the current code), never the code.
+
+(defn criteria-prompt [_task]
+  (str "You are the specification writer for a change to a Clojure function. You do not write code "
+       "or tests. You receive a namespace header, the current form, the existing tests that exercise "
+       "it, and the instruction. Write acceptance criteria for the change: a numbered list of short, "
+       "checkable statements in plain language. Cover what must change, which existing behavior must "
+       "stay the same, boundary cases and invalid inputs. Where the instruction is ambiguous, decide "
+       "and say which reading you chose. Do not add requirements beyond the instruction. Reply with "
+       "only the numbered list."))
+
+(defn criteria-problem [reply]
+  (when-not (re-find #"(?m)^\s*1[.)]" (str reply)) "Reply with a numbered list (1. 2. 3. ...)."))
+
+(defn write-criteria [task form rel temp]
+  (fix-loop [{:role "system" :content (criteria-prompt task)}
+             {:role "user" :content (user-msg task (str "Form:\n" form
+                                                        "\n\nExisting tests that exercise it:\n"
+                                                        (if (seq rel) (str/join "\n\n" (map #(str ";; " (:file %) "\n" (:str %)) rel)) "(none)")
+                                                        "\n\nInstruction: " (:instruction task)))}]
+            temp 1 criteria-problem "Reply with only the numbered list."))
+
+;; --- T4 contract -----------------------------------------------------------
+
+(def contract-helpers
+  (str "(defn- throws-data [f]\n"
+       "  (try (f) :no-exception\n"
+       "       (catch Throwable e (or (ex-data e) {:exception (str (type e))}))))\n\n"
+       "(defn- submap? [m x] (and (map? x) (every? (fn [[k v]] (= v (get x k))) m)))"))
+
+(defn parse-examples
+  "[{:expr str :expected str}] from the EXAMPLES section, or a problem string."
+  [s]
+  (try
+    (let [nodes (non-ws (rp/parse-string-all (or s "")))]
+      (cond
+        (empty? nodes) "The EXAMPLES section is empty."
+        :else
+        (or (some (fn [[i nd]]
+                    (when-not (and (= :vector (n/tag nd)) (= 2 (count (non-ws nd))))
+                      (str "Example " (inc i) " is not a vector [expression expected]: " (n/string nd))))
+                  (map-indexed vector nodes))
+            (vec (for [nd nodes :let [[ex ep] (non-ws nd)]] {:expr (n/string ex) :expected (n/string ep)})))))
+    (catch Exception ex (str "The EXAMPLES section does not parse: " (ex-message ex)))))
+
+(defn example-test [i {:keys [expr expected]}]
+  (let [nm (format "contract-%02d" (inc i))
+        ep (try (rp/parse-string expected) (catch Exception _ nil))
+        throws? (and ep (= :list (n/tag ep)) (= "throws" (some-> (first (non-ws ep)) n/string)))
+        m (when throws? (some-> (second (non-ws ep)) n/string))]
+    (cond
+      (and throws? m) (str "(deftest " nm "\n  (is (submap? " m " (throws-data (fn [] " expr ")))))")
+      throws?         (str "(deftest " nm "\n  (is (not= :no-exception (throws-data (fn [] " expr ")))))")
+      :else           (str "(deftest " nm "\n  (is (= " expected "\n         " expr ")))"))))
+
+(defn contract-tests [examples]
+  (str contract-helpers "\n\n" (str/join "\n\n" (map-indexed example-test examples))))
+
+(defn contract-prompt [task]
+  (str "You are the coder for a change to a Clojure function. Before you write any code, you propose a "
+       "contract that the specification writer must approve. You receive a namespace header, the current "
+       "form, the existing tests that exercise it, the instruction, and the specification writer's "
+       "acceptance criteria. Reply in exactly these three sections, in this order:\n\n"
+       ";; == SIGNATURE\n"
+       "Comment lines (each starting with ;;): name, every arity, each parameter with its type and allowed "
+       "values, what happens on invalid input (exception, ex-data keys), the return type and values.\n\n"
+       ";; == EXAMPLES\n"
+       "One EDN vector per line: [expression expected]. The expression calls the function with concrete "
+       "inputs (it may use let for setup); call private functions through their var, e.g. (#'"
+       (target-ns task) "/some-fn args). expected is the literal expected value, or (throws {:key value}) "
+       "when the call must throw ex-info whose ex-data contains these entries, or (throws) for any "
+       "exception. Cover every acceptance criterion, including boundaries and behavior that must not "
+       "change. At least one example must fail on the current code. Work the expected values out "
+       "carefully: the examples become tests that you cannot change later. The expressions run in this "
+       "namespace:\n" (tdd-ns-form task) "\n\n"
+       ";; == UPDATED TESTS\n"
+       "Complete replacements (same deftest names) for existing tests whose assertions check old behavior "
+       "that the instruction deliberately changes. Leave the section empty if there are none.\n\n"
+       "No prose outside the sections, no Markdown code fences."))
+
+(defn current-code-table
+  "Per example: its source and what it gives on the current (unchanged) code."
+  [task examples tests-str]
+  (let [run (tdd-run task nil tests-str)
+        chunks (->> (str/split (or (:out run) "") #"\n\n")
+                    (keep (fn [c] (when-let [[_ nm] (re-find #"^(?:FAIL|ERROR) in \((contract-\d+)\)" c)] [nm c])))
+                    (reduce (fn [m [k v]] (update m k #(if % % v))) {}))]
+    (if-not (:loads? run)
+      (str "(the examples do not load: " (short-paths task (:error run)) ")")
+      (str/join "\n\n"
+                (for [[i e] (map-indexed vector examples)
+                      :let [nm (format "contract-%02d" (inc i))
+                            c (some->> (get chunks nm) (short-paths task) str/split-lines (drop 1) (take 6) (str/join "\n"))]]
+                  (str "Example " (inc i) ": [" (:expr e) " " (:expected e) "]\n  on the current code: "
+                       (if c (str "FAILS\n" c) "passes")))))))
+
+(defn contract-mech-problem
+  "Mechanical problems with a contract reply, or nil. Returns {:problem str} or {:ok {...}}."
+  [task reply]
+  (let [{sig "SIGNATURE" ex "EXAMPLES" upd "UPDATED TESTS"} (split-sections reply)]
+    (if (or (nil? sig) (nil? ex) (nil? upd))
+      {:problem "Your reply must have the three sections ;; == SIGNATURE, ;; == EXAMPLES and ;; == UPDATED TESTS."}
+      (let [examples (parse-examples ex)]
+        (if (string? examples)
+          {:problem examples}
+          (let [tests (contract-tests examples)
+                lint (->> (kondo-errors (str (tdd-ns-form task) "\n\n" tests) (str dev-dir "/" (:repo task) "/" tdd-file))
+                          (remove #(= :unresolved-namespace (:type %))))
+                lines (vec (str/split-lines (str (tdd-ns-form task) "\n\n" tests)))
+                updates (when-not (str/blank? upd) (try (apply-test-updates task upd) (catch Exception e (ex-message e))))]
+            (cond
+              (str/blank? sig) {:problem "The SIGNATURE section is empty."}
+              (seq lint) {:problem (str "clj-kondo reports errors in the tests generated from your examples:\n"
+                                        (str/join "\n" (for [e lint] (str "- " (:message e) " in: " (str/trim (get lines (dec (:row e)) ""))))))}
+              (string? updates) {:problem updates}
+              :else
+              (let [run (tdd-run task nil tests)]
+                (cond
+                  (not (:loads? run)) {:problem (str "The examples do not load: " (short-paths task (:error run)))}
+                  (green? run) {:problem "All examples pass on the current code, so none of them tests the change."}
+                  :else {:ok {:sig sig :examples examples :tests tests :upd (or upd "") :updates (or updates {})}})))))))))
+
+(def contract-review-prompt
+  (str "You are the specification writer for a change to a Clojure function; you wrote the acceptance "
+       "criteria. Before writing any code, the coder proposes a contract: a signature, examples "
+       "[expression expected], and replacements for existing tests. You also see what each example gives "
+       "on the current, unchanged code. Check:\n"
+       "1. Every expected value follows from the instruction and the criteria. Work each one out yourself.\n"
+       "2. Examples of behavior that the instruction does not change must pass on the current code. If such "
+       "an example fails or throws on the current code, the example itself is wrong (for example bad setup "
+       "or a wrong call).\n"
+       "3. Every criterion is covered by at least one example.\n"
+       "4. Replaced tests change only what the instruction changes.\n"
+       "If all hold, reply with the single word APPROVE. Otherwise reply REVISE on the first line, followed "
+       "by a numbered list of problems: the example number or criterion, what is wrong, and the correct "
+       "value if you know it. No other prose."))
+
+(defn review-contract [task form criteria ok temp]
+  (let [res (call-model {:model orig :temperature temp :max_tokens 1500
+                         :chat_template_kwargs {:enable_thinking false}
+                         :messages [{:role "system" :content contract-review-prompt}
+                                    {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)
+                                                                               "\n\nYour acceptance criteria:\n" criteria
+                                                                               "\n\nProposed signature:\n" (:sig ok)
+                                                                               "\n\nProposed examples and their result on the current code:\n"
+                                                                               (current-code-table task (:examples ok) (:tests ok))
+                                                                               "\n\nProposed replacements for existing tests:\n"
+                                                                               (if (str/blank? (:upd ok)) "(none)" (:upd ok))))}]})
+        reply (str/trim (str (:content res)))]
+    {:approve? (boolean (re-find #"^APPROVE\b" reply)) :reply reply
+     :tokens (or (:completion-tokens res) 0) :wall-ms (or (:wall-ms res) 0)}))
+
+(defn run-t4 [task temp]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        rel (related-tests task)
+        cr (write-criteria task form rel temp)
+        criteria (:content cr)
+        reviews (atom [])
+        last-ok (atom nil)
+        problem (fn [reply]
+                  (let [m (contract-mech-problem task reply)]
+                    (if-let [p (:problem m)]
+                      p
+                      (let [rv (review-contract task form criteria (:ok m) temp)]
+                        (reset! last-ok (:ok m))
+                        (swap! reviews conj (update rv :reply #(subs % 0 (min 800 (count %)))))
+                        (when-not (:approve? rv)
+                          (str "The specification writer asks for changes:\n" (:reply rv)))))))
+        ct (fix-loop [{:role "system" :content (contract-prompt task)}
+                      {:role "user" :content (user-msg task (str "Form:\n" form
+                                                                 "\n\nExisting tests that exercise it:\n"
+                                                                 (if (seq rel) (str/join "\n\n" (map #(str ";; " (:file %) "\n" (:str %)) rel)) "(none)")
+                                                                 "\n\nInstruction: " (:instruction task)
+                                                                 "\n\nAcceptance criteria:\n" criteria))}]
+                     temp 3 problem "Reply with the complete revised three sections.")
+        approved? (nil? (:problem ct))
+        ok @last-ok
+        tok0 (+ (:tokens cr) (:tokens ct) (reduce + (map :tokens @reviews)))
+        wall0 (+ (:wall-ms cr) (:wall-ms ct) (reduce + (map :wall-ms @reviews)))
+        base {:criteria criteria :contract-content (:content ct) :contract-approved? approved?
+              :contract-rounds (:rounds ct) :contract-log (:log ct) :reviews @reviews
+              :n-reviews (count @reviews) :n-approvals (count (filter :approve? @reviews))
+              :n-examples (when (and approved? ok) (count (:examples ok)))
+              :related-tests (mapv :name rel)}]
+    (if-not (and approved? ok)
+      (merge base {:returned? false :abstain :no-contract
+                   :contract-problem (some-> (:problem ct) (subs 0 (min 300 (count (:problem ct)))))
+                   :completion-tokens tok0 :wall-ms wall0})
+      (let [spec (str ";; == SIGNATURE\n" criteria "\n\n" (:sig ok)
+                      "\n;; == NEW TESTS\n" (:tests ok) "\n;; == UPDATED TESTS\n" (:upd ok))
+            ref1 (try (set/rename-keys (tests-on-reference task spec)
+                                       {:new-tests-pass-ref? :contract-pass-ref?})
+                      (catch Exception ex {:ref-error (ex-message ex)}))
+            [final spec-final rounds] (implement-with-disputes task form spec temp)
+            returned? (nil? (:problem final))
+            an (analyze (:content final) (:var task))
+            hidden (when (:parses? an) (run-check task (:form-str an)))
+            ref2 (when (not= spec spec-final)
+                   (try (set/rename-keys (tests-on-reference task spec-final)
+                                         {:new-tests-pass-ref? :final-contract-pass-ref?
+                                          :updated-tests-pass-ref? :final-updated-tests-pass-ref?})
+                        (catch Exception ex {:ref2-error (ex-message ex)})))
+            sum (fn [k] (reduce + (keep k rounds)))]
+        (merge base ref1 ref2 (dissoc an :form-str)
+               {:content (:content final) :returned? returned? :spec-final (when (not= spec spec-final) spec-final)
+                :abstain (when-not returned? (keyword (str "edit-" (name (or (:kind (:problem final)) :unknown)))))
+                :rounds rounds :n-disputes (count (filter :disputed rounds))
+                :n-test-changes (count (filter :test-changed? rounds))
+                :completion-tokens (+ tok0 (sum :coder-tokens) (sum :dispute-tokens) (sum :judge-tokens))
+                :wall-ms (+ wall0 (sum :coder-wall-ms) (sum :dispute-wall-ms) (sum :judge-wall-ms))}
+               (select-keys hidden [:evals? :check-pass? :asserts :tests])
+               (when-let [x (:error hidden)] {:check-error x}))))))
+
+;; --- T3 review after -------------------------------------------------------
+
+(defn t3-prompt [task]
+  (str "You are the coder for a change to a Clojure function. You receive a namespace header, the current "
+       "form, the existing tests that exercise it, the instruction, and the specification writer's "
+       "acceptance criteria. Write the change and the tests for it. Reply in exactly these three sections, "
+       "in this order:\n\n"
+       ";; == CODE\n"
+       "Exactly one top-level form: the complete replacement for the given form. Keep the same def name "
+       "and the reader conditionals (#?) for every platform.\n\n"
+       ";; == TESTS\n"
+       "deftest forms that pass only once the change is made; they must fail on the current code. Cover "
+       "every acceptance criterion with concrete inputs and expected outputs. They go in this namespace:\n"
+       (tdd-ns-form task) "\n"
+       "Call private functions through their var, e.g. (#'" (target-ns task) "/some-fn args).\n\n"
+       ";; == UPDATED TESTS\n"
+       "Complete replacements (same deftest names) for existing tests whose assertions check old behavior "
+       "that the instruction deliberately changes. Leave the section empty if there are none.\n\n"
+       "The specification writer reviews your tests, not your code. No prose outside the sections, no "
+       "Markdown code fences."))
+
+(def tests-review-prompt
+  (str "You are the specification writer for a change to a Clojure function; you wrote the acceptance "
+       "criteria. The coder has changed the function and written tests; all of them pass on the new code. "
+       "You do not see the new code. You see the tests, the replacements for existing tests, and what the "
+       "new tests give on the current, unchanged code. Check:\n"
+       "1. Every expected value in the tests follows from the instruction and the criteria. Work each one "
+       "out yourself.\n"
+       "2. Every criterion is tested; tests are not so weak that wrong code would pass them.\n"
+       "3. Assertions about behavior the instruction does not change must also pass on the current code.\n"
+       "4. Replaced tests change only what the instruction changes.\n"
+       "If all hold, reply with the single word APPROVE. Otherwise reply REVISE on the first line, followed "
+       "by a numbered list of problems: the test, what is wrong, and the correct value if you know it. No "
+       "other prose."))
+
+(defn run-t3 [task temp]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        rel (related-tests task)
+        cr (write-criteria task form rel temp)
+        criteria (:content cr)
+        reviews (atom [])
+        problem (fn [reply]
+                  (let [{code "CODE" tests "TESTS" upd "UPDATED TESTS"} (split-sections reply)
+                        spec-like (str ";; == SIGNATURE\n(criteria)\n;; == NEW TESTS\n" tests "\n;; == UPDATED TESTS\n" upd)]
+                    (cond
+                      (or (nil? code) (nil? tests) (nil? upd))
+                      "Your reply must have the three sections ;; == CODE, ;; == TESTS and ;; == UPDATED TESTS."
+                      (str/blank? code) "The CODE section is empty."
+                      :else
+                      (if-let [p (spec-problem task spec-like)]
+                        (str/replace p "NEW TESTS" "TESTS")
+                        (let [updates (if (str/blank? upd) {} (apply-test-updates task upd))]
+                          (if-let [p (edit-problem-2 task code tests updates)]
+                            p
+                            (let [evidence (let [o (tdd-run task nil tests)] (short-paths task (or (:out o) (:error o) "")))
+                                  res (call-model {:model orig :temperature temp :max_tokens 1500
+                                                   :chat_template_kwargs {:enable_thinking false}
+                                                   :messages [{:role "system" :content tests-review-prompt}
+                                                              {:role "user" :content (user-msg task (str "Form (current code):\n" form
+                                                                                                         "\n\nInstruction: " (:instruction task)
+                                                                                                         "\n\nYour acceptance criteria:\n" criteria
+                                                                                                         "\n\nThe coder's tests:\n" tests
+                                                                                                         "\n\nReplacements for existing tests:\n"
+                                                                                                         (if (str/blank? upd) "(none)" upd)
+                                                                                                         "\n\nOutput of the coder's tests on the current code:\n"
+                                                                                                         (subs evidence 0 (min 6000 (count evidence)))))}]})
+                                  reply (str/trim (str (:content res)))
+                                  approve? (boolean (re-find #"^APPROVE\b" reply))]
+                              (swap! reviews conj {:approve? approve? :tokens (or (:completion-tokens res) 0) :wall-ms (or (:wall-ms res) 0)})
+                              (when-not approve?
+                                {:kind :review :text (str "The specification writer reviewed your tests and asks for changes:\n" reply)}))))))))
+        c (fix-loop [{:role "system" :content (t3-prompt task)}
+                     {:role "user" :content (user-msg task (str "Form:\n" form
+                                                                "\n\nExisting tests that exercise it:\n"
+                                                                (if (seq rel) (str/join "\n\n" (map #(str ";; " (:file %) "\n" (:str %)) rel)) "(none)")
+                                                                "\n\nInstruction: " (:instruction task)
+                                                                "\n\nAcceptance criteria:\n" criteria))}]
+                    temp 4 problem "Reply with the complete revised three sections.")
+        {code "CODE" tests "TESTS" upd "UPDATED TESTS"} (split-sections (:content c))
+        returned? (nil? (:problem c))
+        an (analyze (or code "") (:var task))
+        hidden (when (:parses? an) (run-check task (:form-str an)))
+        ref (when (and returned? tests)
+              (try (tests-on-reference task (str ";; == SIGNATURE\nx\n;; == NEW TESTS\n" tests "\n;; == UPDATED TESTS\n" upd))
+                   (catch Exception ex {:ref-error (ex-message ex)})))
+        rv @reviews]
+    (merge {:criteria criteria :reply (:content c) :content code :returned? returned?
+            :abstain (when-not returned?
+                       (let [p (:problem c)] (cond (map? p) (keyword (str "edit-" (name (:kind p)))) :else :tests-or-format)))
+            :problem-text (let [p (:problem c) t (if (map? p) (:text p) (str p))] (when p (subs t 0 (min 300 (count t)))))
+            :coder-rounds (:rounds c) :coder-log (:log c)
+            :reviews rv :n-reviews (count rv) :n-approvals (count (filter :approve? rv))
+            :related-tests (mapv :name rel)
+            :completion-tokens (+ (:tokens cr) (:tokens c) (reduce + (map :tokens rv)))
+            :wall-ms (+ (:wall-ms cr) (:wall-ms c) (reduce + (map :wall-ms rv)))}
+           ref (dissoc an :form-str)
+           (select-keys hidden [:evals? :check-pass? :asserts :tests])
+           (when-let [x (:error hidden)] {:check-error x}))))
 
 ;; ---------------------------------------------------------------------------
 ;; strict judge (no model calls): hidden check AND repo suite not worse than baseline AND no new
@@ -1181,9 +1512,11 @@
             res (try (cond r? (run-refactor-first t cfg temp)
                            (:tdd cfg) (run-tdd t temp)
                            (:t2 cfg) (run-t2 t temp)
+                           (:t3 cfg) (run-t3 t temp)
+                           (:t4 cfg) (run-t4 t temp)
                            :else (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
-            an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (:content res)) (analyze (:content res) (:var t)))
+            an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (not (:t3 cfg)) (not (:t4 cfg)) (:content res)) (analyze (:content res) (:var t)))
             chk (when (:parses? an) (run-check t (:form-str an)))
             rec (merge {:variant v :task (:id t) :kind (:kind t) :sample s :temperature temp :think think?
                         :model (:model cfg) :at (str (java.time.Instant/now))
@@ -1206,6 +1539,13 @@
                                                  (:spec-ok? res) (:new-tests-pass-ref? res) (:n-updated-tests res)
                                                  (:updated-tests-pass-ref? res) (mapv :coder-rounds (:rounds res)) (mapv :disputed (remove :final (:rounds res)))
                                                  (mapv #(cond (:test-changed? %) "changed" (:judge-keep? %) "keep" :else "-") (remove :final (:rounds res)))
+                                                 (:returned? res) (or (:abstain res) ""))
+                               (:t4 cfg) (format " contract=%s rounds=%s reviews=%s/%s examples=%s ref=%s disputes=%s changed=%s returned=%s %s"
+                                                 (:contract-approved? res) (:contract-rounds res) (:n-approvals res) (:n-reviews res)
+                                                 (:n-examples res) (:contract-pass-ref? res) (:n-disputes res) (:n-test-changes res)
+                                                 (:returned? res) (or (:abstain res) ""))
+                               (:t3 cfg) (format " rounds=%s reviews=%s/%s tests-ref=%s returned=%s %s"
+                                                 (:coder-rounds res) (:n-approvals res) (:n-reviews res) (:new-tests-pass-ref? res)
                                                  (:returned? res) (or (:abstain res) ""))
                                :else "")))
         (flush)))))

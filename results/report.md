@@ -288,6 +288,20 @@ no valid spec 6.
 - Speed numbers are rough again: thermal heavy/throttled for 27 of 29 logged minutes
   (`results/thermal-t2.tsv`).
 
+### Why the spec tests were wrong (T2 v2, 26 specs failing on the reference)
+
+Replayed each failing spec's new tests on the reference solution (2026-12-14) and sorted the
+first failure by cause:
+
+| cause                                                   | specs | examples                                                                                                                                     |
+| ------------------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| wrong guess about existing code (setup, API, equality)  | 12    | uuid-04/07: fixture passes the wrong number of random bytes; cedn-08: expects returned data, code throws; cedn-14: `(= (Object.) (Object.))` |
+| hand-computed expected value                            | 10    | cedn-10/11: ECMA number-format boundaries; cedn-09: epoch millis; uuid-06: version nibble                                                    |
+| ambiguous instruction, other reading than the reference | 4     | cedn-06: ratio 7/1 as `"7.0"` (reference: `"7"`); cedn-07: where the reason goes in ex-data                                                  |
+
+Bit operations, the case that motivated the discussion, appear in only 8 of the 42 valid specs
+(7 of them wrong).
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -324,6 +338,16 @@ no valid spec 6.
 - T2 next step: route new suite failures to the spec writer (blind to code) to decide
   "deliberate change" or "regression", so affected tests are found by running the suite rather
   than by name? Worth a run (~200–300 requests on 8124)?
+- T3 (Frank's proposal, 2026-12-14): spec writer gives prose acceptance criteria only; the coder
+  writes tests and code together; a blind judge reviews the tests (plus their observed
+  inputs → outputs) against the criteria, never the code. Add a mutation check on the coder's
+  tests and measure false accepts against the hidden checks? ~150–250 requests on 8124.
+- T4 (Frank's second option, 2026-12-14): contract first. Spec writer gives acceptance criteria;
+  before any code, the coder proposes the interface plus example inputs → expected outputs as
+  EDN; the spec writer approves or sends it back; the harness turns the approved examples into
+  tests the coder cannot change; the coder then adds its own tests and writes the code. A
+  contract value that later proves wrong needs the spec writer's re-approval. Run T3 and T4
+  side by side (~300–450 requests on 8124)?
 
 ## Decisions
 
