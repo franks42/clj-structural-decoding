@@ -36,13 +36,44 @@ its own input still uses. Fixed in all scripts; Phase 1 rerun:
 
 ## Still to verify (needs the server up)
 
-- [ ] `/v1/tokenize` + `/v1/detokenize` on the clone
-- [ ] log line `Loaded 4275 suppress token(s)` for the clone (VLM engine finds `generation_config`)
-- [ ] chat with thinking on and off still works (think-tag parsing, #5969)
-- [ ] MTP active for the clone (log)
-- [ ] `logit_bias` accepted on 8125 (variant B)
+- [x] `/v1/tokenize` + `/v1/detokenize` on the clone: every delimiter split, exact round-trip;
+  on the same server the original stays canonical
+- [x] log line `Loaded 4275 suppress token(s)` for the clone (VLM engine finds `generation_config`)
+- [x] chat with thinking on and off: protocol works (reasoning and content split correctly on
+  PR #6108 head `909f3e61`), but output quality degrades badly; see "First smoke test"
+- [x] MTP active for the clone (log: `Qwen4-Exp Lightning MTP enabled`, `MTP path activated`)
+- [x] `logit_bias` accepted on 8125 (variant B): it changes the output, see below
+- Prefix cache reports `cached_tokens` (71 of 76 on a repeated system prompt)
+
+## First smoke test (n=1 per cell, temperature 0, `scripts/chat_check.py`)
+
+Task: `(defn area [{:keys [w h]}] (* w h))` + "return nil when w or h is nil".
+
+| variant                          | think | output                                                                | MTP accept |
+| -------------------------------- | ----- | --------------------------------------------------------------------- | ---------- |
+| A original                       | off   | `(defn area [{:keys [w h]}] (when (and w h) (* w h)))` correct        | 86%        |
+| A original                       | on    | same, correct; 87 reasoning tokens                                    | 78%        |
+| original + `logit_bias` −100 (128) | off | `… h (:h m) (when (and w h) (* w h)')))`: missing `]`, stray `'`      | 68%        |
+| original + `logit_bias` −100 (128) | on  | ends at `(* w h)`, closers missing; 659 reasoning tokens              | 79%        |
+| C clone                          | off   | `(when-let [w (-> % :w) h (-> % :h) ] (area { :w w :h h } ) )` wrong  | 33%        |
+| C clone                          | on    | reasoning loops ("— simpler: …") until the 1500-token cap             | 77%        |
+| C0 clone (split, no ban)         | off   | wrong form, then "Hmm, let me reconsider." + correct form: breaks format | 82%     |
+| C0 clone (split, no ban)         | on    | correct; 82 reasoning tokens                                          | 80%        |
+
+Reading (anecdotal, one prompt): the model seems to rely on the merged closing runs to close
+forms. Banning them, even with canonical input, already gives unbalanced output. The clone adds
+out-of-distribution input on top. In C the input effect and the output-ban effect are confounded,
+hence variant C0 (see Decisions). B with the handoff's soft −3 is untested so far.
 
 ## Open questions
 
 - Memory: the dev server on 8124 holds Qwen4 (51 GB) and only ~37% of RAM is free. A second
   Qwen4 on 8125 would swap. Unload the model on 8124, or stop 8124, while the experiment runs?
+  → Resolved, see Decisions.
+
+## Decisions
+
+- 2026-12-13: Unloaded Qwen4 on 8124 (admin unload API) and started 8125. 8124 keeps running and
+  reloads Qwen4 on its next request, so don't use 8124 while 8125 has a model loaded.
+- 2026-12-13: Add variant C0 = split input, **no** `suppress_tokens` (second clone
+  `…-cljdelim-nosup`), to separate the input effect from the output-ban effect seen in C.

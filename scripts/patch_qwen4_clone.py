@@ -5,11 +5,13 @@
 #   3. generation_config.json: suppress_tokens = merged-delimiter IDs (merged with any existing)
 # Then loads the clone with transformers (trust_remote_code) and checks tokenization + round-trip.
 #
-# usage: python patch_qwen4_clone.py <clone-dir> <merged_delim_ids.json>
+# usage: python patch_qwen4_clone.py <clone-dir> <merged_delim_ids.json> [--no-suppress]
+#   --no-suppress: tokenizer patch only, generation_config untouched (variant C0)
 # Run with a Python that has transformers + tiktoken (e.g. the oMLX dev .venv).
 import json, pathlib, sys
 
 clone, ids_path = pathlib.Path(sys.argv[1]).expanduser().resolve(), pathlib.Path(sys.argv[2])
+SUPPRESS = "--no-suppress" not in sys.argv[3:]
 if str(clone).startswith(str(pathlib.Path("~/.omlx/models").expanduser().resolve())):
     sys.exit(f"refusing to patch inside the original model dir: {clone}")
 
@@ -48,8 +50,9 @@ gc_path = clone / "generation_config.json"
 gc = json.loads(gc_path.read_text())
 specials = set(gc.get("eos_token_id", [])) | {gc.get("bos_token_id"), gc.get("pad_token_id")}
 assert not specials & set(ids), "suppress list contains eos/bos/pad"
-gc["suppress_tokens"] = sorted(set(gc.get("suppress_tokens", [])) | set(ids))
-gc_path.write_text(json.dumps(gc, indent=4) + "\n")
+if SUPPRESS:
+    gc["suppress_tokens"] = sorted(set(gc.get("suppress_tokens", [])) | set(ids))
+    gc_path.write_text(json.dumps(gc, indent=4) + "\n")
 
 # verify through the real remote-code path (xgrammar needs oMLX's torch stub to import)
 from omlx._torch_stub import install; install()
@@ -70,5 +73,5 @@ for s in ['(let [{:keys [a]} m] (str "x (y)" a))',
     print(pieces)
 think = tok.encode("<think>\n</think>\n", allow_special_tokens=True)
 print("think tokens:", think, "(must not be suppressed)")
-assert not set(think) & set(gc["suppress_tokens"])
-print(f"patched OK: {clone.name} | suppress_tokens: {len(gc['suppress_tokens'])}")
+assert not set(think) & set(gc.get("suppress_tokens", []))
+print(f"patched OK: {clone.name} | suppress_tokens: {len(gc.get('suppress_tokens', []))}")
