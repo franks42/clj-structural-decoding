@@ -360,6 +360,41 @@ are returned edits that fail the strict judge.
   repair rounds on the test section, as R2 does for refactors), and give T4 the same repair
   loop on the examples before they reach the spec writer.
 
+### With syntax repair rounds (T3K, T4K)
+
+Rerun 2026-12-14 on 8124 (`results/runs-t34k.edn`, `results/strict-t34k.edn`): same as T3 and
+T4, plus up to 2 extra rounds that only fix syntax (clj-kondo errors, unparseable tests or
+examples, load errors) and do not count against the logic rounds.
+
+| variant | returned | false accepts | returned nothing, code was correct | strict overall | out tokens | wall s |
+| ------- | -------- | ------------- | ---------------------------------- | -------------- | ---------- | ------ |
+| T3      | 15       | 0             | 27                                 | 42             | 8,843      | 57.6   |
+| T3K     | 19       | 0             | 26                                 | 45             | 11,327     | 77.8   |
+| T4      | 14       | 0             | 6                                  | 20             | 4,864      | 37.2   |
+| T4K     | 9        | 0             | 12                                 | 21             | 7,038      | 54.7   |
+
+- **Still no false accepts**, now across 7 test-gated runs (T2 v1/v2, T3, T3K, T4, T4K).
+- **T3K helps a little:** 19 returned instead of 15. Repair rounds were used in 36 of 48 runs,
+  26 of them used both, and 8 runs still ended on tests that would not parse or lint. The test
+  sections are long (often 80–180 lines), and long forms are where this model slips; two rounds
+  of syntax fixes are not enough for them.
+- **T4K is worse than T4:** 9 returned instead of 14. Repairs got more contracts to the spec
+  writer, and it approved more wrong ones (15 of 28 approved contracts fail on the reference,
+  against 10 of 26). The coder could not satisfy those, so they became abstains (16 at the edit
+  step, against 11). Fixing syntax does not fix the values, and the review does not catch enough
+  wrong values. With 48 runs per variant, part of the gap may be noise.
+- Thermal heavy/throttled for all 112 logged minutes (`results/thermal-t34k.tsv`).
+
+### Conclusions (repair rounds)
+
+- Syntax repair recovers some of T3's correct code, but most of it is still thrown away: 26 of
+  48 runs had correct code and returned nothing.
+- What remains are wrong expected values and long, error-prone test sections, not syntax alone.
+  Two directions follow from the data: ask for fewer, shorter tests (one deftest per criterion,
+  checked and repaired one at a time, the way R1 edits one small form at a time), and let the
+  spec writer see wrong-value evidence (each example's result on the reference is unavailable in
+  practice, but its result on the coder's code is, if we accept showing code behavior).
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -409,6 +444,7 @@ are returned edits that fail the strict judge.
   → Run 2026-12-14, see "Coder writes the tests (T3, T4)" and Decisions.
 - T3/T4 next step: add clj-kondo repair rounds for the coder's tests (T3) and contract examples
   (T4), so syntax slips stop discarding correct code? ~100–200 requests on 8124.
+  → Run 2026-12-14, see "With syntax repair rounds (T3K, T4K)".
 
 ## Decisions
 
@@ -419,3 +455,5 @@ are returned edits that fail the strict judge.
   spec writer judges disputes without seeing the coder's code.
 - 2026-12-14: Built and ran T3 and T4 (Frank: spec writer gives criteria, coder writes tests,
   spec writer judges tests rather than code). No false accepts in either; coverage stays near 30%.
+- 2026-12-14: Added syntax-only repair rounds (T3K, T4K): T3K 19 returned (T3 15), T4K 9 (T4 14);
+  still no false accepts.
