@@ -47,7 +47,9 @@
    ;; refactor-first: split the form into small helpers (checked against the repo's tests),
    ;; then edit, replying with only the changed/added forms. Falls back to a direct edit (A)
    ;; when the refactor does not keep behavior.
-   "R"  {:model orig :refactor true}))
+   "R"  {:model orig :refactor true}
+   ;; test-driven: tests first, then edit until green; abstain otherwise (see run-tdd)
+   "T"  {:model orig :tdd true}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -221,11 +223,14 @@
     text))
 
 (defn run-check
-  "Splice form-str in place of the task's target form (nil = keep original), run the check."
-  [{:keys [repo file var check]} form-str]
+  "Splice form-str in place of the task's target form (nil = keep original), run the check.
+  extra: {relative-path content} written into the scratch repo for this check only."
+  ([task form-str] (run-check task form-str nil))
+  ([{:keys [repo file var check]} form-str extra]
   (let [dir (repo-copy repo)
         path (str dir "/" file)
         pristine (slurp (str dev-dir "/" repo "/" file))]
+    (doseq [[rel content] extra] (spit (str dir "/" rel) content))
     (try
       (let [src (if form-str
                   (z/root-string (z/replace (find-target pristine var) (rp/parse-string-all (wrap-group pristine var form-str))))
@@ -244,7 +249,8 @@
               (assoc r :check-pass? (boolean (and (:evals? r) (seq asserts) (every? true? asserts)
                                                   (or (nil? t) (zero? (+ (:fail t) (:error t)))))))))))
       (catch Exception ex {:evals? false :check-pass? false :error (str "splice: " (ex-message ex))})
-      (finally (spit path pristine)))))
+      (finally (spit path pristine)
+               (doseq [[rel _] extra] (fs/delete-if-exists (str dir "/" rel))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; prompts and requests
@@ -613,6 +619,149 @@
         (flush)))))
 
 ;; ---------------------------------------------------------------------------
+;; variant T: test-driven. 1) the model writes tests for the instruction, which must fail on the
+;; current code; 2) it edits the form until its tests pass and the repo suite does not regress;
+;; 3) only green code is returned, else it abstains. The task's hidden asserts (never shown to
+;; the model) judge whether "green" really means correct.
+
+(def tdd-ns 'tdd-check-test)
+(def tdd-file "test/tdd_check_test.clj")
+
+(defn target-ns [task]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))]
+    (second (first (e/parse-string-all src parse-opts)))))
+
+(defn tdd-ns-form [task]
+  (let [reqs (get-in task [:check :requires])
+        tns (target-ns task)
+        reqs (if (some #(= tns (first %)) reqs) reqs (conj (vec reqs) [tns]))]
+    (str "(ns " tdd-ns "\n  (:require [clojure.test :refer [deftest is testing are]]\n"
+         (str/join "\n" (map #(str "            " (pr-str %)) reqs)) "))")))
+
+(defn test-prompt [task]
+  (str "You write clojure.test tests for a requested change to a Clojure function, before the change "
+       "is made. You receive a namespace header, the current form, and the instruction. Write tests "
+       "that pass only once the instruction is implemented correctly: test the changed behavior "
+       "specifically, with concrete inputs and expected outputs. The tests go in this namespace:\n\n"
+       (tdd-ns-form task) "\n\n"
+       "Call private functions through their var, e.g. (#'" (target-ns task) "/some-fn args). "
+       "Reply with only deftest forms. No ns form, no prose, no Markdown code fences."))
+
+(defn reference-form [task]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        f (str root "/tasks/ref/" (name (:id task)) ".clj")]
+    (cond (fs/exists? f) (slurp f)
+          (:ref-edits task) (reduce (fn [s [old new]] (str/replace-first s old new)) form (:ref-edits task)))))
+
+(defn tdd-run
+  "Run the model's tests (tests-str) against form-str (nil = current code).
+  Returns {:loads? :tests {...} :out str :error str}."
+  [task form-str tests-str]
+  (let [r (run-check (assoc task :check {:requires (get-in task [:check :requires]) :asserts [] :tests [tdd-ns]})
+                     form-str {tdd-file (str (tdd-ns-form task) "\n\n" tests-str "\n")})]
+    {:loads? (boolean (:evals? r)) :tests (:tests r) :out (:test-out r) :error (:error r)}))
+
+(defn green? [t] (and (:tests t) (pos? (:test (:tests t))) (zero? (+ (:fail (:tests t)) (:error (:tests t))))))
+
+(defn short-paths [task s]
+  (some-> s (str/replace (str (fs/canonicalize work-dir) "/" (:repo task) "/") "")))
+
+(defn test-problem
+  "Problem with the tests as written (judged on the current code), or nil if they are usable."
+  [task tests-str]
+  (let [{:keys [src offset-line]} (let [t (str (tdd-ns-form task) "\n\n" tests-str)] {:src t :offset-line 0})
+        lint (->> (kondo-errors src (str dev-dir "/" (:repo task) "/" tdd-file))
+                  (remove #(= :unresolved-namespace (:type %))))
+        groups (when (delims-balanced? tests-str) (group-forms tests-str))
+        run (when (and (empty? lint) (seq groups)) (tdd-run task nil tests-str))
+        ns-lines (count (str/split-lines (tdd-ns-form task)))]
+    (cond
+      (seq lint) (str "clj-kondo reports errors in your tests (line:col from the start of your reply):\n"
+                      (str/join "\n" (for [e lint] (str "- " (- (:row e) ns-lines 1) ":" (:col e) " " (:message e)))))
+      (empty? groups) "Your reply does not parse as Clojure forms."
+      (not (:loads? run)) (str "The test namespace does not load: " (short-paths task (:error run)))
+      (zero? (get-in run [:tests :test] 0)) "Your reply contains no deftest."
+      (green? run) (str "These tests already pass on the current code, so they do not test the requested "
+                        "change. Write tests that fail now and pass only after the change."))))
+
+(defn edit-problem
+  "Problem with edited form-str (lint, load, own tests, suite regression), or nil if green."
+  [task form-str tests-str]
+  (let [{:keys [src offset-line]} (splice-text task form-str)
+        path (str dev-dir "/" (:repo task) "/" (:file task))
+        lint (remove #((baseline-kondo task) ((juxt :type :message) %)) (kondo-errors src path))]
+    (if (seq lint)
+      {:kind :lint :text (str "clj-kondo reports errors in your form (line:col from the start of your reply):\n"
+                              (str/join "\n" (for [e lint] (str "- " (- (:row e) offset-line) ":" (:col e) " " (:message e)))))}
+      (let [own (tdd-run task form-str tests-str)]
+        (cond
+          (not (:loads? own)) {:kind :load :text (str "Loading the code fails: " (short-paths task (:error own)))}
+          (not (green? own)) {:kind :tests :text (str "The tests fail:\n" (short-paths task (:out own)))}
+          :else
+          (let [base (:tests (baseline-behavior task))
+                after (behavior task form-str)
+                bad (fn [t] (+ (:fail t 0) (:error t 0)))]
+            (when (or (not (:evals? after)) (> (bad (:tests after)) (bad base)))
+              {:kind :suite :text (str "Your change breaks existing tests in the repository (before: "
+                                       (pr-str base) ", after: " (pr-str (:tests after)) ").\n"
+                                       (short-paths task (:test-out after)))})))))))
+
+(defn fix-loop
+  "Call the model with base-msgs; while (problem-fn content) is non-nil and rounds remain, send the
+  latest attempt + its problem (earlier attempts dropped). Returns {:content :problem :rounds :tokens :wall-ms}."
+  [base-msgs temp max-rounds problem-fn fix-request]
+  (loop [msgs base-msgs round 0 log [] tokens 0 wall 0]
+    (let [res (call-model {:model orig :temperature temp :max_tokens 4096
+                           :chat_template_kwargs {:enable_thinking false} :messages msgs})
+          content (strip-fences (:content res))
+          prob (problem-fn content)
+          tokens (+ tokens (or (:completion-tokens res) 0))
+          wall (+ wall (or (:wall-ms res) 0))
+          log (conj log {:problem (if (map? prob) (:kind prob) (when prob :test)) :tokens (:completion-tokens res)
+                         :prompt-tokens (:prompt-tokens res) :cached-tokens (:cached-tokens res)})]
+      (if (and prob (< round max-rounds))
+        (recur (conj base-msgs {:role "assistant" :content (:content res)}
+                     {:role "user" :content (str (if (map? prob) (:text prob) prob) "\n\n" fix-request)})
+               (inc round) log tokens wall)
+        {:content content :problem prob :rounds round :log log :tokens tokens :wall-ms wall}))))
+
+(defn run-tdd [task temp]
+  (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
+        form (z/string (find-target src (:var task)))
+        ;; 1) tests first
+        t (fix-loop [{:role "system" :content (test-prompt task)}
+                     {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)))}]
+                    temp 2 #(test-problem task %) "Reply with the complete corrected deftest forms.")
+        tests (:content t)
+        tests-ok? (nil? (:problem t))
+        ref (reference-form task)
+        tests-vs-ref (when tests-ok? (green? (tdd-run task ref tests)))
+        step1 {:test-content tests :test-ok? tests-ok? :test-problem (some-> (:problem t) str (subs 0 (min 300 (count (str (:problem t))))))
+               :test-rounds (:rounds t) :test-log (:log t) :tests-pass-reference? tests-vs-ref
+               :test-tokens (:tokens t) :test-wall-ms (:wall-ms t)}]
+    (if-not tests-ok?
+      (merge step1 {:returned? false :abstain :no-valid-test
+                    :completion-tokens (:tokens t) :wall-ms (:wall-ms t)})
+      ;; 2) edit until green
+      (let [e (fix-loop [{:role "system" :content system-prompt}
+                         {:role "user" :content (user-msg task (str "Form:\n" form "\n\nInstruction: " (:instruction task)
+                                                                    "\n\nThese tests must pass after your change:\n" tests))}]
+                        temp 3 #(edit-problem task % tests) "Reply with the complete corrected form.")
+            final (:content e)
+            returned? (nil? (:problem e))
+            an (analyze final (:var task))
+            hidden (when (:parses? an) (run-check task (:form-str an)))]
+        (merge step1 (dissoc an :form-str)
+               {:content final :returned? returned?
+                :abstain (when-not returned? (keyword (str "edit-" (name (or (:kind (:problem e)) :unknown)))))
+                :edit-rounds (:rounds e) :edit-log (:log e) :edit-tokens (:tokens e)
+                :completion-tokens (+ (:tokens t) (:tokens e)) :wall-ms (+ (:wall-ms t) (:wall-ms e))}
+               ;; hidden judge, recorded even when T abstains
+               (select-keys hidden [:evals? :check-pass? :asserts :tests])
+               (when-let [x (:error hidden)] {:check-error x}))))))
+
+;; ---------------------------------------------------------------------------
 ;; commands
 
 (defn parse-args [args]
@@ -669,11 +818,11 @@
       (let [cfg (get run/variants v)
             temp (if (zero? s) 0.0 0.6)
             r? (:refactor cfg)
-            res (try (if r?
-                       (run-refactor-first t cfg temp)
-                       (call-model (request-body t cfg temp think?)))
+            res (try (cond r? (run-refactor-first t cfg temp)
+                           (:tdd cfg) (run-tdd t temp)
+                           :else (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
-            an (when (and (not r?) (:content res)) (analyze (:content res) (:var t)))
+            an (when (and (not r?) (not (:tdd cfg)) (:content res)) (analyze (:content res) (:var t)))
             chk (when (:parses? an) (run-check t (:form-str an)))
             rec (merge {:variant v :task (:id t) :kind (:kind t) :sample s :temperature temp :think think?
                         :model (:model cfg) :at (str (java.time.Instant/now))
@@ -687,8 +836,12 @@
                          (:evals? rec) (:check-pass? rec) (:completion-tokens res)
                          (/ (or (:wall-ms res) 0) 1000.0)
                          (some-> (:mtp res) ((fn [m] (format "%.1ftok/cyc" (or (:tok-per-cycle m) 0.0)))))
-                         (if r? (format " refactor-ok=%s helpers=%s main-lines=%s/%s" (:refactor-ok? res) (:n-helpers res)
-                                        (:main-lines res) (:orig-lines res)) "")))
+                         (cond r? (format " refactor-ok=%s helpers=%s main-lines=%s/%s" (:refactor-ok? res) (:n-helpers res)
+                                          (:main-lines res) (:orig-lines res))
+                               (:tdd cfg) (format " test-ok=%s test-rounds=%s tests-pass-ref=%s returned=%s edit-rounds=%s %s"
+                                                  (:test-ok? res) (:test-rounds res) (:tests-pass-reference? res)
+                                                  (:returned? res) (:edit-rounds res) (or (:abstain res) ""))
+                               :else "")))
         (flush)))))
 
 (let [[cmd & args] *command-line-args*
