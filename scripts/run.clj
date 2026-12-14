@@ -55,7 +55,11 @@
    "T2" {:model orig :t2 true}
    ;; acceptance criteria in prose; coder writes the tests (see run-t3 / run-t4)
    "T3" {:model orig :t3 true}
-   "T4" {:model orig :t4 true}))
+   "T4" {:model orig :t4 true}
+   ;; same, plus up to 2 syntax-only repair rounds (clj-kondo / parse / load problems) that do not
+   ;; count against the logic rounds
+   "T3K" {:model orig :t3 true :repair 2}
+   "T4K" {:model orig :t4 true :repair 2}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -717,24 +721,39 @@
                                        (pr-str base) ", after: " (pr-str (:tests after)) ").\n"
                                        (short-paths task (:test-out after)))})))))))
 
+(defn syntax-problem?
+  "Is this problem about form, parsing or linting rather than logic?"
+  [prob]
+  (if (map? prob)
+    (contains? #{:lint :load} (:kind prob))
+    (boolean (re-find #"^(clj-kondo reports|Your reply must have|Example \d+ is not a vector|The EXAMPLES section does not parse|Your reply does not parse|(NEW )?TESTS do not load|The examples do not load|UPDATED TESTS: no existing deftest|The (CODE|SIGNATURE|EXAMPLES) section is empty)"
+                      (str prob)))))
+
 (defn fix-loop
   "Call the model with base-msgs; while (problem-fn content) is non-nil and rounds remain, send the
-  latest attempt + its problem (earlier attempts dropped). Returns {:content :problem :rounds :tokens :wall-ms}."
-  [base-msgs temp max-rounds problem-fn fix-request]
-  (loop [msgs base-msgs round 0 log [] tokens 0 wall 0]
+  latest attempt + its problem (earlier attempts dropped). With :repair n, up to n extra rounds are
+  spent on syntax problems only (see syntax-problem?), asking for a syntax-only fix; they do not count
+  against max-rounds. Returns {:content :problem :rounds :repair-rounds :log :tokens :wall-ms}."
+  [base-msgs temp max-rounds problem-fn fix-request & [{:keys [repair repair-request]}]]
+  (loop [msgs base-msgs round 0 rep 0 log [] tokens 0 wall 0]
     (let [res (call-model {:model orig :temperature temp :max_tokens 4096
                            :chat_template_kwargs {:enable_thinking false} :messages msgs})
           content (strip-fences (:content res))
           prob (problem-fn content)
           tokens (+ tokens (or (:completion-tokens res) 0))
           wall (+ wall (or (:wall-ms res) 0))
-          log (conj log {:problem (if (map? prob) (:kind prob) (when prob :test)) :tokens (:completion-tokens res)
-                         :prompt-tokens (:prompt-tokens res) :cached-tokens (:cached-tokens res)})]
-      (if (and prob (< round max-rounds))
-        (recur (conj base-msgs {:role "assistant" :content (:content res)}
-                     {:role "user" :content (str (if (map? prob) (:text prob) prob) "\n\n" fix-request)})
-               (inc round) log tokens wall)
-        {:content content :problem prob :rounds round :log log :tokens tokens :wall-ms wall}))))
+          syn? (and prob (syntax-problem? prob))
+          log (conj log {:problem (if (map? prob) (:kind prob) (when prob :test)) :syntax? syn? :tokens (:completion-tokens res)
+                         :prompt-tokens (:prompt-tokens res) :cached-tokens (:cached-tokens res)})
+          next-msgs (fn [req] (conj base-msgs {:role "assistant" :content (:content res)}
+                                    {:role "user" :content (str (if (map? prob) (:text prob) prob) "\n\n" req)}))]
+      (cond
+        (and syn? (< rep (or repair 0)))
+        (recur (next-msgs (or repair-request fix-request)) round (inc rep) log tokens wall)
+        (and prob (< round max-rounds))
+        (recur (next-msgs fix-request) (inc round) rep log tokens wall)
+        :else
+        {:content content :problem prob :rounds round :repair-rounds rep :log log :tokens tokens :wall-ms wall}))))
 
 (defn run-tdd [task temp]
   (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
@@ -1241,7 +1260,7 @@
     {:approve? (boolean (re-find #"^APPROVE\b" reply)) :reply reply
      :tokens (or (:completion-tokens res) 0) :wall-ms (or (:wall-ms res) 0)}))
 
-(defn run-t4 [task temp]
+(defn run-t4 [task temp & [repair]]
   (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
         form (z/string (find-target src (:var task)))
         rel (related-tests task)
@@ -1264,13 +1283,14 @@
                                                                  (if (seq rel) (str/join "\n\n" (map #(str ";; " (:file %) "\n" (:str %)) rel)) "(none)")
                                                                  "\n\nInstruction: " (:instruction task)
                                                                  "\n\nAcceptance criteria:\n" criteria))}]
-                     temp 3 problem "Reply with the complete revised three sections.")
+                     temp 3 problem "Reply with the complete revised three sections."
+                     {:repair repair :repair-request "Fix only these errors and change nothing else. Reply with the complete three sections."})
         approved? (nil? (:problem ct))
         ok @last-ok
         tok0 (+ (:tokens cr) (:tokens ct) (reduce + (map :tokens @reviews)))
         wall0 (+ (:wall-ms cr) (:wall-ms ct) (reduce + (map :wall-ms @reviews)))
         base {:criteria criteria :contract-content (:content ct) :contract-approved? approved?
-              :contract-rounds (:rounds ct) :contract-log (:log ct) :reviews @reviews
+              :contract-rounds (:rounds ct) :contract-repair-rounds (:repair-rounds ct) :contract-log (:log ct) :reviews @reviews
               :n-reviews (count @reviews) :n-approvals (count (filter :approve? @reviews))
               :n-examples (when (and approved? ok) (count (:examples ok)))
               :related-tests (mapv :name rel)}]
@@ -1338,7 +1358,7 @@
        "by a numbered list of problems: the test, what is wrong, and the correct value if you know it. No "
        "other prose."))
 
-(defn run-t3 [task temp]
+(defn run-t3 [task temp & [repair]]
   (let [src (slurp (str dev-dir "/" (:repo task) "/" (:file task)))
         form (z/string (find-target src (:var task)))
         rel (related-tests task)
@@ -1381,7 +1401,8 @@
                                                                 (if (seq rel) (str/join "\n\n" (map #(str ";; " (:file %) "\n" (:str %)) rel)) "(none)")
                                                                 "\n\nInstruction: " (:instruction task)
                                                                 "\n\nAcceptance criteria:\n" criteria))}]
-                    temp 4 problem "Reply with the complete revised three sections.")
+                    temp 4 problem "Reply with the complete revised three sections."
+                    {:repair repair :repair-request "Fix only these errors and change nothing else. Reply with the complete three sections."})
         {code "CODE" tests "TESTS" upd "UPDATED TESTS"} (split-sections (:content c))
         returned? (nil? (:problem c))
         an (analyze (or code "") (:var task))
@@ -1394,7 +1415,7 @@
             :abstain (when-not returned?
                        (let [p (:problem c)] (cond (map? p) (keyword (str "edit-" (name (:kind p)))) :else :tests-or-format)))
             :problem-text (let [p (:problem c) t (if (map? p) (:text p) (str p))] (when p (subs t 0 (min 300 (count t)))))
-            :coder-rounds (:rounds c) :coder-log (:log c)
+            :coder-rounds (:rounds c) :repair-rounds (:repair-rounds c) :coder-log (:log c)
             :reviews rv :n-reviews (count rv) :n-approvals (count (filter :approve? rv))
             :related-tests (mapv :name rel)
             :completion-tokens (+ (:tokens cr) (:tokens c) (reduce + (map :tokens rv)))
@@ -1512,8 +1533,8 @@
             res (try (cond r? (run-refactor-first t cfg temp)
                            (:tdd cfg) (run-tdd t temp)
                            (:t2 cfg) (run-t2 t temp)
-                           (:t3 cfg) (run-t3 t temp)
-                           (:t4 cfg) (run-t4 t temp)
+                           (:t3 cfg) (run-t3 t temp (:repair cfg))
+                           (:t4 cfg) (run-t4 t temp (:repair cfg))
                            :else (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
             an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (not (:t3 cfg)) (not (:t4 cfg)) (:content res)) (analyze (:content res) (:var t)))
