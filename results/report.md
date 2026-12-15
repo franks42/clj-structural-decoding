@@ -600,6 +600,29 @@ Agent input tokens are mostly prompt-cache hits (89 % cached in the Swival run I
 - Scripted harnesses still win where control matters: fixed cost, no stray files, and a clear
   "returned / held back" signal instead of an agent's own judgment calls.
 
+### With a clj-kondo instruction
+
+Run 2026-12-15 on 8124 (`results/runs-agent-kondo.edn`, `results/strict-agent-kondo.edn`): the
+same 12 tasks × 2 samples per agent, with one sentence added to the prompt: "Before you finish,
+run `clj-kondo --lint <file>` and fix any errors it reports in your change."
+
+| agent        | prompt | correct (strict) | wrong code left | nothing changed | out tokens | in tokens | turns | wall s |
+| ------------ | ------ | ---------------- | --------------- | --------------- | ---------- | --------- | ----- | ------ |
+| Swival       | plain  | 22               | 2               | 0               | 1,738      | 106,886   | 9.4   | 22.3   |
+| Swival       | kondo  | 24               | 0               | 0               | 3,759      | 121,948   | 10.6  | 43.0   |
+| Claude Code  | plain  | 21               | 1               | 2               | 2,077      | 38,910    | 7.3   | 21.9   |
+| Claude Code  | kondo  | 24               | 0               | 0               | 2,214      | 45,112    | 8.3   | 24.5   |
+
+- **Both agents get all 24 right**, the first setups in this project to do so on the long forms.
+  Swival ran clj-kondo in all 24 runs (2 before), and both cedn-06 `cond` failures are gone.
+- Claude Code's three plain-run failures are gone too, including the deliberate revert on cedn-11;
+  with one run per sample that may be sampling luck rather than the instruction.
+- **Cost:** small for Claude Code (+7 % output tokens, +12 % wall time). Swival doubled its output
+  tokens and wall time; 8 of its 24 runs still hit the 14-turn cap (7 before), with the code
+  already right. Claude Code hit the cap twice (cedn-09 s1, uuid-07 s1), also with correct code.
+- Stray edits outside the target: 1 Swival (uuid-06 s1) and 2 Claude Code runs (2 and 2 before).
+- Thermal heavy for 26 of 28 logged minutes (`results/thermal-agent-kondo.tsv`); wall times rough.
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -668,6 +691,7 @@ Agent input tokens are mostly prompt-cache hits (89 % cached in the Swival run I
   → Run 2026-12-14, see "Agent harnesses: Swival and Claude Code on Qwen4".
 - Agents next step: rerun both agents with one added instruction ("run clj-kondo on the file
   before you finish"), to see if it removes their remaining wrong edits? 48 runs on 8124.
+  → Run 2026-12-15, see "With a clj-kondo instruction": 24 of 24 for both agents.
 - Options not tried yet (2026-12-14), for tests that check conformance to the requirements
   before, during or after coding. Which are worth a run?
   - **Properties instead of values:** the spec writer states requirements as properties
@@ -709,3 +733,5 @@ Agent input tokens are mostly prompt-cache hits (89 % cached in the Swival run I
   comparison. clj-kondo trend holds; Inkling adds delimiter errors and K's first false accepts.
 - 2026-12-14: Ran Swival and Claude Code on Qwen4 (Frank): 22 and 21 of 24 correct, against 16 for
   A and 20 for K on the same samples.
+- 2026-12-15: Reran both agents with "run clj-kondo before you finish" (Frank): 24 of 24 correct
+  for both, against 22 and 21 without it; the instruction is the cheapest fix found so far.
