@@ -65,7 +65,9 @@
    ;; T5 + old vs new on inputs the spec writer generates before the code exists (option 2)
    "T5D" {:model orig :t5 true :repair 2 :diff true}
    ;; T5 + the spec writer predicts each example's result before seeing it (option 3)
-   "T5P" {:model orig :t5 true :repair 2 :predict true}))
+   "T5P" {:model orig :t5 true :repair 2 :predict true}
+   ;; direct edit + clj-kondo loop (no tests)
+   "K"   {:model orig :k true}))
 
 ;; ---------------------------------------------------------------------------
 ;; tasks
@@ -1745,6 +1747,34 @@
 ;; strict judge (no model calls): hidden check AND repo suite not worse than baseline AND no new
 ;; clj-kondo errors (kondo lints .cljc for both platforms; the checks themselves only run :clj/:bb).
 
+;; ---------------------------------------------------------------------------
+;; variant K: the plain direct edit (A's prompt), plus a clj-kondo loop. Problems fed back: reply
+;; does not parse / is not one form named like the target, or new clj-kondo errors (linted in the
+;; real file). Latest attempt only; up to 2 rounds. Returned only when clean. No tests, no suite.
+
+(defn k-problem [task content]
+  (let [an (analyze content (:var task))]
+    (cond
+      (not (:parses? an)) {:kind :lint :text (str "Your reply does not parse as Clojure: " (:parse-error an))}
+      (not (and (:single-form? an) (:name-kept? an)))
+      {:kind :lint :text (str "Your reply must be exactly one form, named " (:var task) ".")}
+      :else
+      (let [{:keys [src offset-line]} (splice-text task (:form-str an))
+            path (str dev-dir "/" (:repo task) "/" (:file task))
+            errs (remove #((baseline-kondo task) ((juxt :type :message) %)) (kondo-errors src path))]
+        (when (seq errs)
+          {:kind :lint
+           :text (str "clj-kondo reports errors in your form (line:col from the start of your reply):\n"
+                      (str/join "\n" (for [e errs] (str "- " (- (:row e) offset-line) ":" (:col e) " " (:message e)))))})))))
+
+(defn run-k [task temp]
+  (let [r (fix-loop (messages task {:model orig}) temp 2 #(k-problem task %)
+                    "Reply with the complete corrected form.")]
+    {:content (:content r) :returned? (nil? (:problem r))
+     :abstain (when (:problem r) :lint)
+     :k-rounds (:rounds r) :k-log (:log r) :k-problem (some-> (:problem r) :text (#(subs % 0 (min 300 (count %)))))
+     :completion-tokens (:tokens r) :wall-ms (:wall-ms r)}))
+
 (defn final-code
   "The code a record would put in place of the target form, or nil."
   [r r-by-key]
@@ -1853,6 +1883,7 @@
                            (:t3 cfg) (run-t3 t temp (:repair cfg))
                            (:t4 cfg) (run-t4 t temp (:repair cfg))
                            (:t5 cfg) (run-t5* t temp (:repair cfg) cfg)
+                           (:k cfg) (run-k t temp)
                            :else (call-model (request-body t cfg temp think?)))
                      (catch Exception ex {:error (str "request: " (ex-message ex))}))
             an (when (and (not r?) (not (:tdd cfg)) (not (:t2 cfg)) (not (:t3 cfg)) (not (:t4 cfg)) (not (:t5 cfg)) (:content res)) (analyze (:content res) (:var t)))
@@ -1883,6 +1914,7 @@
                                                  (:contract-approved? res) (:contract-rounds res) (:n-approvals res) (:n-reviews res)
                                                  (:n-examples res) (:contract-pass-ref? res) (:n-disputes res) (:n-test-changes res)
                                                  (:returned? res) (or (:abstain res) ""))
+                               (:k cfg) (format " k-rounds=%s returned=%s" (:k-rounds res) (:returned? res))
                                (:t5 cfg) (format " reviews=%s/%s examples=%s returned=%s %s"
                                                  (:n-approvals res) (:n-reviews res) (mapv :n-examples (:steps res))
                                                  (:returned? res) (or (:abstain res) ""))
