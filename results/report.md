@@ -707,6 +707,50 @@ over from the repaired code and drop the history of the repair cycle.
     agent decide, with Swival's own `snapshot` tool.
 - Thermal heavy for 18 of 19 logged minutes, memory normal (`results/thermal-agent-reset.tsv`).
 
+#### Version 2: one reset per edit cycle, firm hint, richer summary
+
+Run 2026-12-15 on 8124 (`scripts/reset-filter2.clj`, `results/runs-agent-reset2.edn`,
+`results/strict-agent-reset2.edn`), same setup otherwise. Changes from version 1:
+
+- **One reset per edit cycle:** the cut is the first clean lint after an edit and only moves after
+  the next edit-and-clean-lint (14 runs had 1 cut, 9 had 2, 1 none).
+- **Frozen summary:** written once when the cut appears and reused word for word, so the
+  shortened history stays identical and the prefix cache works after the reset.
+- **Frank's firm hint:** "This is the current, clj-kondo-clean version … It is the only version
+  that matters: earlier versions no longer exist, so don't reconstruct, re-read or compare with
+  them."
+- **More context:** signatures and first docstring lines of the same-file functions the target
+  calls, the tests that mention it, and either "the rest of the file and all other files are
+  unchanged" or a diff of changes outside the target.
+
+| Swival setup          | correct (strict) | turn-cap exits | in tokens | of which uncached | out tokens | turns | source reads (chars) | test reads (chars) | wall s |
+| --------------------- | ---------------- | -------------- | --------- | ----------------- | ---------- | ----- | -------------------- | ------------------ | ------ |
+| kondo prompt          | 24               | 8              | 121,948   | 10,045            | 3,759      | 10.6  | 44 (275,985)         | 19 (51,072)        | 43.0   |
+| + reset v1            | 24               | 16             | 152,853   | 21,825            | 3,419      | 12.0  | 51 (493,409)         | 34 (118,722)       | 45.5   |
+| + reset v2            | 22               | 20             | 164,468   | 19,663            | 4,142      | 13.4  | 54 (498,793)         | 31 (98,698)        | 52.2   |
+
+- **Worse, not better.** 22 of 24 correct, 20 of 24 runs at the 14-turn cap, and 35 % more input
+  tokens than without a reset.
+  - cedn-11 s0: Swival reported the change done and the tests green, but its final code fails the
+    hidden check.
+  - uuid-06 s1: hit the turn cap without changing the target.
+- **Fewer cuts didn't stop the re-reading.** Source reads stayed at v1's level, and test reads
+  only dropped a little.
+- **Why, in one example (cedn-20 s0):** the reset came at turn 5, right after the first clean
+  lint. Then the tests failed, because the instruction changes behavior that `rank-boolean-test`
+  asserts. The agent spent turns 6–14 reading and grepping that test file to work out why,
+  then edited the test. This investigation is the work itself, not a reaction to the reset.
+  The listed test names may also have pointed it at the test files.
+- **Lessons:**
+  - On these tasks the first clean lint comes early (turn ~4), and the expensive part comes after
+    it: finding out why tests fail. A reset at that point drops exactly the context the agent is
+    about to need, and no summary of the target function replaces it.
+  - The stale versions of the code weren't what cost tokens. Re-reads are driven by what the
+    agent still has to find out, and here that's the tests.
+  - A reset would fit better after the tests pass and before a long final phase, which these short
+    tasks don't have. On longer, multi-step agent sessions it may still pay off.
+- Thermal heavy for 19 of 21 logged minutes, memory normal (`results/thermal-agent-reset2.tsv`).
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -783,6 +827,8 @@ over from the repaired code and drop the history of the repair cycle.
 - History reset after a clean lint (Frank, 2026-12-15). → Run 2026-12-15, see "Swival with a
   history reset after a clean lint": same 24/24, but 25 % more input tokens. A one-time reset with
   a richer summary would be the next variant, if worth it.
+  → Version 2 run 2026-12-15 (one reset per edit cycle, Frank's firm hint, richer summary): 22/24,
+  35 % more input tokens; see "Version 2" under that section.
 - Options not tried yet (2026-12-14), for tests that check conformance to the requirements
   before, during or after coding. Which are worth a run?
   - **Properties instead of values:** the spec writer states requirements as properties
@@ -830,3 +876,5 @@ over from the repaired code and drop the history of the repair cycle.
   failures left are turn-cap exits that skip the gate, one logic error, and cedn-11 reverts.
 - 2026-12-15: Swival history reset after each clean lint (Frank's idea, run for learning): 24 of 24,
   but the agent re-read the dropped files and used 25 % more input tokens; not worth it as built.
+- 2026-12-15: Reset filter v2 (one reset per edit cycle, firm hint, richer summary): 22 of 24, 35 %
+  more input tokens; the agent needs the dropped context to chase test failures. Resets dropped.

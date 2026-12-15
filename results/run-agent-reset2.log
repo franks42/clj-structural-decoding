@@ -1,0 +1,25 @@
+usage: bb scripts/run.clj verify|run|show-prompt ...
+swival  cedn-02  s0 exit=0 13s target-changed=true others-changed=false pass=true
+swival  cedn-02  s1 exit=2 44s target-changed=true others-changed=false pass=true
+swival  cedn-06  s0 exit=2 45s target-changed=true others-changed=false pass=true
+swival  cedn-06  s1 exit=0 12s target-changed=true others-changed=false pass=true
+swival  cedn-07  s0 exit=2 56s target-changed=true others-changed=false pass=true
+swival  cedn-07  s1 exit=2 50s target-changed=true others-changed=false pass=true
+swival  cedn-08  s0 exit=2 49s target-changed=true others-changed=false pass=true
+swival  cedn-08  s1 exit=2 57s target-changed=true others-changed=false pass=true
+swival  cedn-09  s0 exit=2 43s target-changed=true others-changed=false pass=true
+swival  cedn-09  s1 exit=2 37s target-changed=true others-changed=false pass=true
+swival  cedn-10  s0 exit=2 40s target-changed=true others-changed=false pass=true
+swival  cedn-10  s1 exit=2 142s target-changed=true others-changed=false pass=true
+swival  cedn-11  s0 exit=0 48s target-changed=true others-changed=false pass=false
+swival  cedn-11  s1 exit=2 99s target-changed=true others-changed=false pass=true
+swival  cedn-14  s0 exit=2 47s target-changed=true others-changed=false pass=true
+swival  cedn-14  s1 exit=2 33s target-changed=true others-changed=false pass=true
+swival  cedn-20  s0 exit=2 33s target-changed=true others-changed=false pass=true
+swival  cedn-20  s1 exit=2 39s target-changed=true others-changed=false pass=true
+swival  uuid-04  s0 exit=2 41s target-changed=true others-changed=false pass=true
+swival  uuid-04  s1 exit=0 25s target-changed=true others-changed=false pass=true
+swival  uuid-06  s0 exit=2 41s target-changed=true others-changed=true pass=true
+swival  uuid-06  s1 exit=2 97s target-changed=null others-changed=null pass=false
+swival  uuid-07  s0 exit=2 39s target-changed=true others-changed=false pass=true
+swival  uuid-07  s1 exit=2 126s target-changed=true others-changed=false pass=true

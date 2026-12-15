@@ -1,0 +1,25 @@
+usage: bb scripts/run.clj verify|run|show-prompt ...
+swival cedn-02 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-02 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-06 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-06 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-07 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-07 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-08 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-08 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-09 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-09 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-10 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-10 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-11 0 {:hidden-pass? false, :suite-ok? true, :lint-ok? true, :strict-pass? false}
+swival cedn-11 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-14 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-14 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-20 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival cedn-20 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival uuid-04 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival uuid-04 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival uuid-06 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival uuid-06 1 {:strict-pass? false, :no-change true}
+swival uuid-07 0 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
+swival uuid-07 1 {:hidden-pass? true, :suite-ok? true, :lint-ok? true, :strict-pass? true}
