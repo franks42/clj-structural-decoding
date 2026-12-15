@@ -488,8 +488,11 @@ Two findings from 2026-12-14:
 - **Fair baseline (Frank, 2026-12-14):** best practice is to run clj-kondo after every edit anyway,
   so compare K with "A + clj-kondo check" (A's run, returning only edits that lint clean; no new
   run). The lint costs about 0.03 s per file and no tokens. The check alone removes all 16 wrong
-  edits; K's repair rounds add about 330 tokens and 2.6 s per edit on average and rescue 8 of the
-  16 rejected edits, roughly 2,000 extra tokens per rescued edit.
+  edits. Fixing the findings is what K adds: 33 of K's 48 runs were clean first try (674 tokens,
+  3.5 s); the 15 with findings spent 743 tokens on the first attempt plus 1,060 on fixes (9.5 s).
+  7 of those 15 were fixed and returned, 8 were still wrong after 2 rounds (cedn-06, uuid-06).
+  The rest of the gap to "A + clj-kondo check" (40 against 32) is sampling noise in first
+  attempts (33 clean against 32).
 - **K returns more correct code than any other variant,** with no false accepts and no correct
   code held back, at about 1.5× A's tokens and a ninth of T5D's.
 - 33 of 48 runs were clean first try, 6 needed one round, 9 used both. The repairs fixed uuid-04,
