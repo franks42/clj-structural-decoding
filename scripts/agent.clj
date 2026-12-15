@@ -49,9 +49,10 @@
 (def gate-script (str root "/scripts/kondo-gate.clj"))
 (def gate-rounds 3)
 
-(def reset-script (str root "/scripts/reset-filter.clj"))
+(def reset-scripts {"true" (str root "/scripts/reset-filter.clj")
+                    "v2" (str root "/scripts/reset-filter2.clj")})
 
-(defn run-swival [dir prompt s & [gate? reset-task]]
+(defn run-swival [dir prompt s & [gate? reset-task reset-script]]
   (let [report (str dir "/../" (fs/file-name dir) "-swival-report.json")
         r (apply p/shell {:dir dir :out :string :err :string :continue true :timeout timeout-ms
                     :extra-env {"OPENAI_API_KEY" "local"}}
@@ -161,18 +162,18 @@
                #{})]
     (doseq [a as t ts s (range (inc n)) :when (not (done [a (:id t) s]))]
       (let [gate? (= gate "true")
-            reset? (= reset "true")
-            dir (scratch-repo t a s (not-empty (str/join "-" (remove nil? [prompt (when gate? "gate") (when reset? "reset")]))))
+            reset? (contains? reset-scripts reset)
+            dir (scratch-repo t a s (not-empty (str/join "-" (remove nil? [prompt (when gate? "gate") (when reset? (if (= reset "v2") "reset2" "reset"))]))))
             prompt-text (task-prompt t prompt)
             t0 (System/currentTimeMillis)
-            res (try (case a "swival" (run-swival dir prompt-text s gate? (when reset? t)) "claude" (run-claude dir prompt-text s gate?))
+            res (try (case a "swival" (run-swival dir prompt-text s gate? (when reset? t) (reset-scripts reset)) "claude" (run-claude dir prompt-text s gate?))
                      (catch Exception ex {:error (ex-message ex)}))
             wall (- (System/currentTimeMillis) t0)
             o (outcome t dir)
             gate-log (let [f (str dir "/.git/kondo-gate.log")]
                        (when (fs/exists? f) (mapv edn/read-string (remove str/blank? (str/split-lines (slurp f))))))
             hidden (when (:content o) (run-check t (:content o)))
-            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir :prompt-variant (or prompt "plain") :gate? gate? :reset? reset?
+            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir :prompt-variant (or prompt "plain") :gate? gate? :reset? reset? :reset-version reset
                         :at (str (java.time.Instant/now))}
                        o res (when gate? {:gate-log gate-log})
                        (when reset? {:reset-log (let [f (str dir "/.git/reset-filter.log")]
