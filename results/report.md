@@ -877,4 +877,4 @@ Run 2026-12-15 on 8124 (`scripts/reset-filter2.clj`, `results/runs-agent-reset2.
 - 2026-12-15: Swival history reset after each clean lint (Frank's idea, run for learning): 24 of 24,
   but the agent re-read the dropped files and used 25 % more input tokens; not worth it as built.
 - 2026-12-15: Reset filter v2 (one reset per edit cycle, firm hint, richer summary): 22 of 24, 35 %
-  more input tokens; the agent needs the dropped context to chase test failures. Resets dropped.
+  more input tokens; the agent needs the dropped context to chase test failures. No further reset runs planned.
