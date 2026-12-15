@@ -46,9 +46,12 @@
          (str " Before you finish, run `clj-kondo --lint " (:file task)
               "` and fix any errors it reports in your change."))))
 
-(defn run-swival [dir prompt s]
+(def gate-script (str root "/scripts/kondo-gate.clj"))
+(def gate-rounds 3)
+
+(defn run-swival [dir prompt s & [gate?]]
   (let [report (str dir "/../" (fs/file-name dir) "-swival-report.json")
-        r (p/shell {:dir dir :out :string :err :string :continue true :timeout timeout-ms
+        r (apply p/shell {:dir dir :out :string :err :string :continue true :timeout timeout-ms
                     :extra-env {"OPENAI_API_KEY" "local"}}
                    "swival" "--provider" "generic" "--base-url" base-url "--model" model
                    "--max-context-tokens" "131072" "--max-turns" (str max-turns)
@@ -56,36 +59,78 @@
                    "--no-web-search"
                    "--extra-body" (json/generate-string {:chat_template_kwargs {:enable_thinking false}})
                    "--temperature" (if (zero? s) "0" "0.6")
-                   "--report" report prompt)
+                   "--report" report
+                   (concat (when gate? ["--reviewer" (str "bb " gate-script " swival")
+                                        "--max-review-rounds" (str gate-rounds)])
+                           [prompt]))
         rep (when (fs/exists? report) (try (json/parse-string (slurp report) true) (catch Exception _ nil)))]
     {:exit (:exit r) :stdout-tail (let [o (str (:out r))] (subs o (max 0 (- (count o) 1500))))
      :stderr-tail (let [o (str (:err r))] (subs o (max 0 (- (count o) 1500))))
      :report rep}))
 
-(defn run-claude [dir prompt s]
-  (let [cfg (str agent-root "/claude-config")
-        _ (fs/create-dirs cfg)
-        r (p/shell {:dir dir :in "" :out :string :err :string :continue true :timeout timeout-ms
-                    :extra-env {"ANTHROPIC_BASE_URL" base-url
-                                "ANTHROPIC_API_KEY" "local"
-                                "ANTHROPIC_DEFAULT_HAIKU_MODEL" model
-                                "ANTHROPIC_DEFAULT_SONNET_MODEL" model
-                                "ANTHROPIC_DEFAULT_OPUS_MODEL" model
-                                "CLAUDE_CONFIG_DIR" cfg
-                                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" "1"
-                                "DISABLE_TELEMETRY" "1"
-                                "MAX_THINKING_TOKENS" "0"}}
-                   "claude" "-p" "--bare" "--model" model
-                   "--max-turns" (str max-turns)
-                   "--output-format" "json" "--no-session-persistence"
-                   "--strict-mcp-config" "--disable-slash-commands"
-                   "--permission-mode" "dontAsk"
-                   "--allowedTools" "Read,Edit,Write,Grep,Glob,Bash(bb *),Bash(clj-kondo *),Bash(ls *),Bash(git *),Bash(cat *),Bash(grep *)"
-                   "--" prompt)
+(defn claude-once
+  "One headless Claude Code call in --bare mode; resume-id continues an earlier session."
+  [dir cfg prompt & [resume-id persist?]]
+  (let [r (apply p/shell {:dir dir :in "" :out :string :err :string :continue true :timeout timeout-ms
+                          :extra-env {"ANTHROPIC_BASE_URL" base-url
+                                      "ANTHROPIC_API_KEY" "local"
+                                      "ANTHROPIC_DEFAULT_HAIKU_MODEL" model
+                                      "ANTHROPIC_DEFAULT_SONNET_MODEL" model
+                                      "ANTHROPIC_DEFAULT_OPUS_MODEL" model
+                                      "CLAUDE_CONFIG_DIR" cfg
+                                      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" "1"
+                                      "DISABLE_TELEMETRY" "1"
+                                      "MAX_THINKING_TOKENS" "0"}}
+                 "claude" "-p" "--bare" "--model" model
+                 "--max-turns" (str max-turns)
+                 "--output-format" "json"
+                 (concat (cond resume-id ["--resume" resume-id] persist? [] :else ["--no-session-persistence"])
+                         ["--strict-mcp-config" "--disable-slash-commands"
+                          "--permission-mode" "dontAsk"
+                          "--allowedTools" "Read,Edit,Write,Grep,Glob,Bash(bb *),Bash(clj-kondo *),Bash(ls *),Bash(git *),Bash(cat *),Bash(grep *)"
+                          "--" prompt]))
         res (try (json/parse-string (:out r) true) (catch Exception _ nil))]
     {:exit (:exit r) :result res
      :stdout-tail (when-not res (let [o (str (:out r))] (subs o (max 0 (- (count o) 1500)))))
      :stderr-tail (let [o (str (:err r))] (subs o (max 0 (- (count o) 1500))))}))
+
+(defn gate-check
+  "Run the clj-kondo gate on dir as a Stop hook would; the block reason, or nil to accept."
+  [dir]
+  (let [r (p/shell {:in (json/generate-string {:cwd dir :hook_event_name "Stop"})
+                    :out :string :err :string :continue true
+                    :extra-env {"KONDO_GATE_MAX" (str gate-rounds)}}
+                   "bb" gate-script "claude")]
+    (some-> (not-empty (str/trim (:out r))) (json/parse-string true) :reason)))
+
+(defn add-usage [a b]
+  (merge-with (fn [x y] (if (and (number? x) (number? y)) (+ x y) y)) a b))
+
+(defn run-claude [dir prompt s & [gate?]]
+  (let [cfg (if gate? (str dir "-claude-config") (str agent-root "/claude-config"))]
+    (when gate? (fs/delete-tree cfg))
+    (fs/create-dirs cfg)
+    (if-not gate?
+      (claude-once dir cfg prompt)
+      ;; --bare skips hooks, even ones from --settings or --plugin-dir, and without --bare Claude Code
+      ;; sends its full system prompt (~57k tokens), which changes the model's behavior. So the harness
+      ;; plays the Stop hook: after a normal finish, run the gate; if it blocks, resume the session
+      ;; with the reason (fresh turn budget per round, like Swival's reviewer).
+      (loop [r (claude-once dir cfg prompt nil true) rs [r]]
+        (let [res (:result r)
+              reason (when (= "success" (:subtype res)) (gate-check dir))]
+          (if (and reason (:session_id res) (<= (count rs) gate-rounds))
+            (let [r2 (claude-once dir cfg reason (:session_id res))]
+              (recur r2 (conj rs r2)))
+            (let [all (keep :result rs)]
+              (assoc r
+                     :gate-rounds (dec (count rs))
+                     :round-subtypes (mapv :subtype all)
+                     :result (when res
+                               (assoc res
+                                      :usage (reduce add-usage (map :usage all))
+                                      :num_turns (reduce + (keep :num_turns all))
+                                      :duration_ms (reduce + (keep :duration_ms all))))))))))))
 
 (defn outcome
   "What the agent left: the target form as now in the file, and what else changed."
@@ -103,7 +148,7 @@
     {:content form :target-changed? (and form (not= form orig-form))
      :others-changed? others-changed? :git-status (str/trim (str stat))}))
 
-(defn go! [{:keys [agents tasks samples out prompt]}]
+(defn go! [{:keys [agents tasks samples out prompt gate]}]
   (let [ts (select-tasks (load-tasks) (some-> tasks (str/split #",")))
         as (str/split (or agents "swival,claude") #",")
         n (parse-long (or samples "1"))
@@ -112,17 +157,20 @@
                (set (map (comp (juxt :agent :task :sample) edn/read-string) (remove str/blank? (str/split-lines (slurp outf)))))
                #{})]
     (doseq [a as t ts s (range (inc n)) :when (not (done [a (:id t) s]))]
-      (let [dir (scratch-repo t a s prompt)
+      (let [gate? (= gate "true")
+            dir (scratch-repo t a s (not-empty (str/join "-" (remove nil? [prompt (when gate? "gate")]))))
             prompt-text (task-prompt t prompt)
             t0 (System/currentTimeMillis)
-            res (try (case a "swival" (run-swival dir prompt-text s) "claude" (run-claude dir prompt-text s))
+            res (try (case a "swival" (run-swival dir prompt-text s gate?) "claude" (run-claude dir prompt-text s gate?))
                      (catch Exception ex {:error (ex-message ex)}))
             wall (- (System/currentTimeMillis) t0)
             o (outcome t dir)
+            gate-log (let [f (str dir "/.git/kondo-gate.log")]
+                       (when (fs/exists? f) (mapv edn/read-string (remove str/blank? (str/split-lines (slurp f))))))
             hidden (when (:content o) (run-check t (:content o)))
-            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir :prompt-variant (or prompt "plain")
+            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir :prompt-variant (or prompt "plain") :gate? gate?
                         :at (str (java.time.Instant/now))}
-                       o res
+                       o res (when gate? {:gate-log gate-log})
                        {:check-pass? (boolean (:check-pass? hidden))})]
         (spit outf (str (pr-str rec) "\n") :append true)
         (println (format "%-7s %-8s s%d exit=%s %.0fs target-changed=%s others-changed=%s pass=%s"
