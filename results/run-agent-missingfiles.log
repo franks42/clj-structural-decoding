@@ -1,0 +1,5 @@
+usage: bb scripts/run.clj verify|run|show-prompt ...
+swival  cedn-02  s0 exit=2 40s target-changed=true others-changed=false pass=true
+swival  cedn-02  s1 exit=2 68s target-changed=true others-changed=false pass=true
+swival  cedn-06  s0 exit=0 17s target-changed=true others-changed=false pass=true
+swival  cedn-06  s1 exit=0 19s target-changed=true others-changed=false pass=true

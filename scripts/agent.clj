@@ -20,7 +20,8 @@
 (def timeout-ms (* 15 60 1000))
 
 ;; what an agent gets of each repo: code, tests, build/lint config. No CLAUDE.md, .env, docs, .swival.
-(def copy-items ["src" "test" "bb.edn" "deps.edn" ".clj-kondo/config.edn"])
+;; build.clj and bin/ are read by canonical-edn's version-test; without them the suite fails before any edit.
+(def copy-items ["src" "test" "bb.edn" "deps.edn" ".clj-kondo/config.edn" "build.clj" "bin"])
 
 (defn scratch-repo [task agent s]
   (let [dir (str agent-root "/" agent "/" (name (:id task)) "-s" s)
