@@ -61,7 +61,7 @@
 (defn run-claude [dir prompt s]
   (let [cfg (str agent-root "/claude-config")
         _ (fs/create-dirs cfg)
-        r (p/shell {:dir dir :out :string :err :string :continue true :timeout timeout-ms
+        r (p/shell {:dir dir :in "" :out :string :err :string :continue true :timeout timeout-ms
                     :extra-env {"ANTHROPIC_BASE_URL" base-url
                                 "ANTHROPIC_API_KEY" "local"
                                 "ANTHROPIC_DEFAULT_HAIKU_MODEL" model
@@ -77,7 +77,7 @@
                    "--strict-mcp-config" "--disable-slash-commands"
                    "--permission-mode" "dontAsk"
                    "--allowedTools" "Read,Edit,Write,Grep,Glob,Bash(bb *),Bash(clj-kondo *),Bash(ls *),Bash(git *),Bash(cat *),Bash(grep *)"
-                   prompt)
+                   "--" prompt)
         res (try (json/parse-string (:out r) true) (catch Exception _ nil))]
     {:exit (:exit r) :result res
      :stdout-tail (when-not res (let [o (str (:out r))] (subs o (max 0 (- (count o) 1500)))))

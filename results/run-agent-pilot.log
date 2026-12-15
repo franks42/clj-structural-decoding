@@ -1,0 +1,3 @@
+usage: bb scripts/run.clj verify|run|show-prompt ...
+swival  uuid-04  s0 exit=0 27s target-changed=true others-changed=false pass=true
+claude  uuid-04  s0 exit=1 0s target-changed=false others-changed=false pass=false

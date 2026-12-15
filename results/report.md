@@ -512,6 +512,34 @@ Two findings from 2026-12-14:
 - A practical stack: K by default; escalate to T5D only when K abstains (cedn-06, uuid-06 here) or
   the change is one clj-kondo cannot judge.
 
+## Second model: Inkling-2-Mini (A, K, T5D), long forms
+
+Run 2026-12-14 on 8124 (`results/runs-ink.edn`, `results/strict-ink.edn`), same tasks, prompts
+and harness, with `CLJDELIM_MODEL=Inkling-2-Mini-oQ4e-mtp`. Inkling's template has no
+`enable_thinking`; "thinking off" is `reasoning_effort "none"`, and it still wrote about 1,200
+characters of reasoning per answer in the pilot. T5D was stopped after 23 of 48 runs (cedn-02
+to cedn-10 only) because each run took about 8.5 minutes.
+
+| model / variant | returned | false accepts | returned nothing, code was correct | strict overall | out tokens | wall s |
+| --------------- | -------- | ------------- | ---------------------------------- | -------------- | ---------- | ------ |
+| Qwen4 A         | 48       | 16            | 0                                  | 32             | 693        | 2.8    |
+| Qwen4 K         | 40       | 0             | 0                                  | 40             | 1,027      | 5.4    |
+| Inkling A       | 48       | 21            | 0                                  | 27             | 1,696      | 21.9   |
+| Inkling K       | 36       | 4             | 0                                  | 32             | 3,842      | 50.2   |
+| Inkling T5D (23 runs) | 3  | 0             | 7                                  | 10             | 35,549     | 509    |
+
+- **The clj-kondo trend holds:** clj-kondo flags 20 of Inkling A's 21 wrong edits, and K raises
+  strict-correct code from 27 to 32.
+- **But K is no longer airtight:** all 4 cedn-14 samples pass clj-kondo, parse and keep the suite
+  green, yet fail the hidden check. A logic error that lints clean, the K caveat above, seen for
+  the first time.
+- **Inkling has real delimiter trouble:** 18 of its 48 A edits don't parse (Qwen4: 2), mostly
+  extra closing parens at the end of long forms (cedn-08: 4 of 4). For this model the original
+  question of this project (structural decoding, e.g. variant D) may matter after all.
+- **T5D does not carry over:** the reviewer approved only 3 of 23 runs, 7 of the rejected had
+  correct code, at about 35k tokens and 8.5 minutes per run.
+- Thermal heavy/throttled for 266 of 267 logged minutes (`results/thermal-ink.tsv`).
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -614,3 +642,5 @@ Two findings from 2026-12-14:
 - 2026-12-14: Built and ran K (direct edit + clj-kondo loop): 40 returned, 0 false accepts, best
   value of all variants. Next: the same setups (A, K, T5D) on Inkling-2-Mini, to see if the trend
   holds for another model.
+- 2026-12-14: Inkling-2-Mini A/K/T5D run; T5D stopped after 23 runs (Frank) to start the agent
+  comparison. clj-kondo trend holds; Inkling adds delimiter errors and K's first false accepts.
