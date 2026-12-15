@@ -540,6 +540,66 @@ to cedn-10 only) because each run took about 8.5 minutes.
   correct code, at about 35k tokens and 8.5 minutes per run.
 - Thermal heavy/throttled for 266 of 267 logged minutes (`results/thermal-ink.tsv`).
 
+## Agent harnesses: Swival and Claude Code on Qwen4, long forms
+
+Run 2026-12-14 on 8124 (`scripts/agent.clj`, `results/runs-agent.edn`, `results/strict-agent.edn`):
+12 long-form tasks × 2 samples (s0, s1) per agent, Qwen4 only.
+
+- Each run gets a fresh scratch copy of the repo (`src`, `test`, `bb.edn`, `deps.edn`, clj-kondo
+  config, `build.clj`, `bin/`; no `CLAUDE.md`, `.env` or docs) as a git repo, and the same prompt:
+  file, function, instruction, "only change that function", tests run with `bb test:bb`.
+- **Swival 1.9.9:** generic provider, thinking off, temperature 0 / 0.6, at most 14 turns, commands
+  bb, clj-kondo, ls, git, grep, cat.
+- **Claude Code 2.1.346:** `claude -p --bare`, a separate config folder, no telemetry, all model
+  slots on Qwen4, at most 14 turns, file tools plus the same shell commands. No temperature flag
+  (server default); it reported 0 thinking tokens.
+- Scoring: the target form as the agent left it in the file, spliced into the original file and
+  strict-judged like every other variant.
+
+Harness variants restricted to the same samples (s0, s1) for comparison:
+
+| setup        | runs | correct (strict) | wrong code left/returned | nothing returned | out tokens | in tokens | turns | wall s |
+| ------------ | ---- | ---------------- | ------------------------ | ---------------- | ---------- | --------- | ----- | ------ |
+| A            | 24   | 16               | 8                        | 0                | ~700       | ~700      | 1     | ~3     |
+| K            | 24   | 20               | 0                        | 4                | ~1,000     | –         | 1–3   | ~5     |
+| T5D          | 24   | 21 (13 returned) | 0                        | 11               | ~9,400     | –         | 5–10  | ~73    |
+| Swival       | 24   | 22               | 2                        | 0                | 1,738      | 106,886   | 9.4   | 22.3   |
+| Claude Code  | 24   | 21               | 1                        | 2                | 2,077      | 38,910    | 7.3   | 21.9   |
+
+Agent input tokens are mostly prompt-cache hits (89 % cached in the Swival run I checked).
+
+- **Both agents beat the scripted direct edit (A) clearly** and match or beat K and T5D on
+  correct code, at about 20 s per edit. They read the surrounding code and ran the tests
+  themselves: Swival ran `bb test:bb` in all 24 runs (clj-kondo in only 2).
+- **Swival:** 22 of 24 correct. Both failures are cedn-06's ClojureScript `cond` bug, which passes
+  the JVM tests and only clj-kondo catches; Swival didn't lint. 7 runs hit the 14-turn cap
+  (exit 2), but the code was already right in all of them.
+- **Claude Code:** 21 of 24 correct.
+  - cedn-11 s1: it made the change, saw it break the repo's ECMA-262 reference tests, and
+    **reverted it on purpose**, explaining why the instruction is wrong. The instruction
+    deliberately changes tested behavior, so this counts as a failure here, but it is a defensible
+    judgment.
+  - cedn-14 s0: hit the turn cap with the file unchanged.
+  - uuid-07 s0: called a helper `next-state*` it never defined (clj-kondo: unresolved symbol).
+- **Other changes:** in uuid-06 both agents also touched code outside the target (and Swival left
+  a stray `check_state.clj`); the judge only scores the target form.
+- The 2 Swival and 1 Claude Code wrong edits would all have been caught by a final clj-kondo check,
+  the same finding as K.
+- A first agent run was invalid: the scratch copy lacked `build.clj` and `bin/`, so
+  canonical-edn's version-test failed before any edit and Swival chased it. Fixed; the 3 records
+  are kept as `results/runs-agent-missingfiles.edn`.
+- Thermal heavy/throttled for 19 of 21 logged minutes (`results/thermal-agent.tsv`).
+
+### Conclusions (agents)
+
+- With the same model, a general agent that can read the repo and run the tests does as well as
+  our best scripted variants, at agent cost (tens of thousands of mostly cached input tokens,
+  ~20 s). The harness matters at least as much as the decoding tricks this project started with.
+- What the agents lack is the one cheap check: neither lints by default. Adding "run clj-kondo on
+  the file" to the agent's instructions (or as a hook) would likely have caught all 3 wrong edits.
+- Scripted harnesses still win where control matters: fixed cost, no stray files, and a clear
+  "returned / held back" signal instead of an agent's own judgment calls.
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -605,6 +665,9 @@ to cedn-10 only) because each run took about 8.5 minutes.
 - Agent harness comparison (Frank, 2026-12-14): run the same long-form tasks through Swival and
   Claude Code (`claude -p` with `ANTHROPIC_BASE_URL` at 8124), both on Qwen4, in scratch repo
   copies, judged by the strict judge? 12 tasks × 2 samples per agent; after the Inkling runs.
+  → Run 2026-12-14, see "Agent harnesses: Swival and Claude Code on Qwen4".
+- Agents next step: rerun both agents with one added instruction ("run clj-kondo on the file
+  before you finish"), to see if it removes their remaining wrong edits? 48 runs on 8124.
 - Options not tried yet (2026-12-14), for tests that check conformance to the requirements
   before, during or after coding. Which are worth a run?
   - **Properties instead of values:** the spec writer states requirements as properties
@@ -644,3 +707,5 @@ to cedn-10 only) because each run took about 8.5 minutes.
   holds for another model.
 - 2026-12-14: Inkling-2-Mini A/K/T5D run; T5D stopped after 23 runs (Frank) to start the agent
   comparison. clj-kondo trend holds; Inkling adds delimiter errors and K's first false accepts.
+- 2026-12-14: Ran Swival and Claude Code on Qwen4 (Frank): 22 and 21 of 24 correct, against 16 for
+  A and 20 for K on the same samples.
