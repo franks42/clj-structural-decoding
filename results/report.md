@@ -481,9 +481,15 @@ Two findings from 2026-12-14:
 | variant | returned | false accepts | returned nothing, code was correct | strict overall | out tokens | wall s |
 | ------- | -------- | ------------- | ---------------------------------- | -------------- | ---------- | ------ |
 | A       | 48       | 16            | 0                                  | 32             | 693        | 2.8    |
+| A + clj-kondo check | 32 | 0         | 0                                  | 32             | 693        | 2.8    |
 | K       | 40       | 0             | 0                                  | 40             | 1,027      | 5.4    |
 | T5D     | 30       | 0             | 12                                 | 42             | 9,424      | 72.9   |
 
+- **Fair baseline (Frank, 2026-12-14):** best practice is to run clj-kondo after every edit anyway,
+  so compare K with "A + clj-kondo check" (A's run, returning only edits that lint clean; no new
+  run). The lint costs about 0.03 s per file and no tokens. The check alone removes all 16 wrong
+  edits; K's repair rounds add about 330 tokens and 2.6 s per edit on average and rescue 8 of the
+  16 rejected edits, roughly 2,000 extra tokens per rescued edit.
 - **K returns more correct code than any other variant,** with no false accepts and no correct
   code held back, at about 1.5× A's tokens and a ninth of T5D's.
 - 33 of 48 runs were clean first try, 6 needed one round, 9 used both. The repairs fixed uuid-04,
