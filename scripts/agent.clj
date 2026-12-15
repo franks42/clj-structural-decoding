@@ -23,8 +23,8 @@
 ;; build.clj and bin/ are read by canonical-edn's version-test; without them the suite fails before any edit.
 (def copy-items ["src" "test" "bb.edn" "deps.edn" ".clj-kondo/config.edn" "build.clj" "bin"])
 
-(defn scratch-repo [task agent s]
-  (let [dir (str agent-root "/" agent "/" (name (:id task)) "-s" s)
+(defn scratch-repo [task agent s & [tag]]
+  (let [dir (str agent-root "/" agent (some->> tag (str "-")) "/" (name (:id task)) "-s" s)
         src (str dev-dir "/" (:repo task))]
     (fs/delete-tree dir)
     (fs/create-dirs dir)
@@ -37,11 +37,14 @@
     (p/shell {:dir dir :out :string :err :string} "git" "-c" "user.name=x" "-c" "user.email=x@x" "commit" "-qm" "start")
     dir))
 
-(defn task-prompt [task]
+(defn task-prompt [task & [variant]]
   (str "In the file " (:file task) ", change the function `" (:var task) "`:\n\n"
        (:instruction task) "\n\n"
        "Edit the file in place. Only change that function. "
-       "The project's tests run with `bb test:bb`."))
+       "The project's tests run with `bb test:bb`."
+       (when (= variant "kondo")
+         (str " Before you finish, run `clj-kondo --lint " (:file task)
+              "` and fix any errors it reports in your change."))))
 
 (defn run-swival [dir prompt s]
   (let [report (str dir "/../" (fs/file-name dir) "-swival-report.json")
@@ -100,7 +103,7 @@
     {:content form :target-changed? (and form (not= form orig-form))
      :others-changed? others-changed? :git-status (str/trim (str stat))}))
 
-(defn go! [{:keys [agents tasks samples out]}]
+(defn go! [{:keys [agents tasks samples out prompt]}]
   (let [ts (select-tasks (load-tasks) (some-> tasks (str/split #",")))
         as (str/split (or agents "swival,claude") #",")
         n (parse-long (or samples "1"))
@@ -109,15 +112,15 @@
                (set (map (comp (juxt :agent :task :sample) edn/read-string) (remove str/blank? (str/split-lines (slurp outf)))))
                #{})]
     (doseq [a as t ts s (range (inc n)) :when (not (done [a (:id t) s]))]
-      (let [dir (scratch-repo t a s)
-            prompt (task-prompt t)
+      (let [dir (scratch-repo t a s prompt)
+            prompt-text (task-prompt t prompt)
             t0 (System/currentTimeMillis)
-            res (try (case a "swival" (run-swival dir prompt s) "claude" (run-claude dir prompt s))
+            res (try (case a "swival" (run-swival dir prompt-text s) "claude" (run-claude dir prompt-text s))
                      (catch Exception ex {:error (ex-message ex)}))
             wall (- (System/currentTimeMillis) t0)
             o (outcome t dir)
             hidden (when (:content o) (run-check t (:content o)))
-            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir
+            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir :prompt-variant (or prompt "plain")
                         :at (str (java.time.Instant/now))}
                        o res
                        {:check-pass? (boolean (:check-pass? hidden))})]
@@ -136,7 +139,7 @@
       (let [j (if (and (:content r) (:target-changed? r))
                 (try (strict-judge t (:content r)) (catch Exception ex {:error (ex-message ex)}))
                 {:no-change true :strict-pass? false})
-            rec (merge (select-keys r [:agent :task :sample :check-pass? :others-changed?]) j)]
+            rec (merge (select-keys r [:agent :task :sample :prompt-variant :check-pass? :others-changed?]) j)]
         (spit outf (str (pr-str rec) "\n") :append true)
         (println (:agent r) (name (:task r)) (:sample r) (select-keys j [:hidden-pass? :suite-ok? :lint-ok? :strict-pass? :no-change]))))))
 
