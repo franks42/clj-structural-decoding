@@ -395,6 +395,76 @@ examples, load errors) and do not count against the logic rounds.
   spec writer what the coder's code actually returns for each example (observed behavior, still
   not the code itself), so wrong expected values stand out.
 
+## Code first, behavior reviewed (T5, T5D, T5P), long forms
+
+Run 2026-12-14 on 8124 (`results/runs-t5.edn`, `results/strict-t5.edn`), 12 long-form tasks × 4
+samples per variant. All three:
+
+1. The spec writer writes acceptance criteria.
+2. The coder iterates its code until clj-kondo is clean and it loads (plus up to 2 syntax-only
+   repair rounds).
+3. The coder writes example calls per criterion, inputs only (at most 20).
+4. The harness runs them on the old and the new code. The spec writer reviews the before/after
+   table, plus any existing repo tests that now fail (deliberate change or regression?), without
+   ever seeing the code. Approve, or send back with reasons, up to 3 review rounds.
+
+Options on top of T5:
+
+- **T5D, old vs new on generated inputs:** before any code exists, the spec writer writes a call
+  function and 50–300 inputs. The review also lists every input whose result changed.
+- **T5P, blind prediction:** before the reveal, the spec writer predicts each example's result;
+  rows that differ from its prediction are marked in the review table.
+
+| variant | returned | false accepts | returned nothing, code was correct | strict overall | reviews / approvals | out tokens | wall s |
+| ------- | -------- | ------------- | ---------------------------------- | -------------- | ------------------- | ---------- | ------ |
+| T3K     | 19       | 0             | 26                                 | 45             | –                   | 11,327     | 77.8   |
+| T4K     | 9        | 0             | 12                                 | 21             | –                   | 7,038      | 54.7   |
+| T5      | 25       | 0             | 13                                 | 38             | 72 / 25             | 4,117      | 29.9   |
+| T5D     | 30       | 0             | 12                                 | 42             | 80 / 30             | 9,424      | 72.9   |
+| T5P     | 18       | 1             | 22                                 | 39             | 104 / 18            | 5,656      | 45.9   |
+
+"Correct" is the strict judge (hidden check, repo suite no worse than the reference, no new
+clj-kondo errors).
+
+- **T5 and T5D return the most of any test-gated variant,** with no false accepts: 25 and 30 of
+  48, against 19 for T3K. T5 is also the cheapest test-gated variant (about 4k output tokens).
+- **T5D is the best overall:** 30 returned, all correct, and 42 of 48 strict-correct. Its spec
+  writer's input list passed validation (lint clean, runs on the old code, ≥ 20 inputs) in 30 of
+  48 runs; those returned 21 of 30, the other 18 runs returned 9. So the old-vs-new list seems to
+  help the review, but it was missing in over a third of the runs.
+- **Most rejections were of correct code:** not-approved code was strict-correct in 11 of 13 (T5),
+  12 of 13 (T5D) and 20 of 25 (T5P) runs. Many of those rejections were still fair on the
+  evidence: the coder's examples often didn't show the behavior (a quoted form that evaluates to
+  itself, `::invalid` that doesn't parse in the test namespace, `4/2` read as the integer 2).
+- **T5P hurts:** fewer returned (18), more correct code rejected (22), and the only false accept
+  of all test-gated runs. The predictions were poor: 1,206 of 1,813 predicted rows differed from
+  the recorded result. Some of that is presentation (a predicted `#inst "..."` against a printed
+  `#object[java.time.Instant ...]`, a predicted throw form against the actual message), but
+  many predictions were plain wrong, e.g. on cedn-20 it predicted the old boolean order. The
+  reviewer then distrusts correct results.
+- **The false accept is the shared mistake Frank expected.** cedn-10 asks to lower the rule-1
+  threshold from `n <= 21` to `n <= 15`. In this code `n` is the decimal exponent plus 1, so
+  `1e15` has n = 16 and should become `"1e+15"`. The coder wrote `n <= 16`. The spec writer's own
+  criteria misread `n` as the exponent, predicted `"1000000000000000"` for `1.0E15`, saw the code
+  agree, and approved. Prediction turned a misunderstanding both sides share into agreement.
+- **Existing tests that now fail were common:** about 30 of 48 runs in each variant had new suite
+  failures to judge. For 8 of the 12 tasks the instruction deliberately changes tested behavior.
+- Thermal heavy/throttled for 135 of 138 logged minutes (`results/thermal-t5.tsv`).
+- A first T5 run was invalid: example results were read from clojure.test output, which the
+  harness caps at 12,000 characters, so later rows showed a placeholder in 15 of 42 review tables.
+  Fixed by writing results to a file; the old data is kept as `results/*-truncbug*` and not used.
+
+### Conclusions (T5)
+
+- Recording what the code does, instead of predicting it, is the right split: T5 and T5D return
+  more correct code than any earlier test-gated variant and still return nothing wrong.
+- The reviewer is now the bottleneck, and its main trouble is weak evidence, not cheating: bad
+  example calls and missing old-vs-new lists. A syntax/eval repair round for examples that error
+  or quote themselves, and a repair round for the spec writer's input list, are the cheap next
+  steps.
+- Don't ask the reviewer to predict first. Its predictions are worse than the code, so it
+  rejects correct work, and when it shares the coder's misreading, the agreement looks like proof.
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -451,9 +521,12 @@ examples, load errors) and do not count against the logic rounds.
   input → output table against the criteria (never the code) and sends it back with reasons, or
   approves. Measures the reviewer alone, since the tests no longer catch anything by themselves.
   ~150–250 requests on 8124?
-  → Running 2026-12-14. As built: the coder's loop checks clj-kondo and loading only; existing
+  → Run 2026-12-14. As built: the coder's loop checks clj-kondo and loading only; existing
   repo tests that fail after the change go to the reviewer, who decides "deliberate change" or
-  "regression".
+  "regression". See "Code first, behavior reviewed (T5, T5D, T5P)".
+- T5 next step: add repair rounds for example calls that error or don't show the behavior, and
+  for the spec writer's T5D input list (valid in only 30 of 48 runs), then rerun T5D? ~150
+  requests on 8124.
 - Options not tried yet (2026-12-14), for tests that check conformance to the requirements
   before, during or after coding. Which are worth a run?
   - **Properties instead of values:** the spec writer states requirements as properties
@@ -485,3 +558,6 @@ examples, load errors) and do not count against the logic rounds.
   spec writer judges tests rather than code). No false accepts in either; coverage stays near 30%.
 - 2026-12-14: Added syntax-only repair rounds (T3K, T4K): T3K 19 returned (T3 15), T4K 9 (T4 14);
   still no false accepts.
+- 2026-12-14: Built and ran T5 (code first, recorded behavior reviewed) with options 2 (T5D, old vs
+  new on spec-writer inputs) and 3 (T5P, blind prediction). T5D best: 30 returned, 0 false
+  accepts; T5P worse and had the only false accept.

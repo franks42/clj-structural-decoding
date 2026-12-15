@@ -1,0 +1,144 @@
+T5  cedn-02    s0       parse=true  bal=true  eval=true  pass=true  tok=865   7.5s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-02    s1       parse=true  bal=true  eval=true  pass=true  tok=1014  8.6s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-02    s2       parse=true  bal=true  eval=true  pass=true  tok=867   7.0s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-02    s3       parse=true  bal=true  eval=true  pass=true  tok=926   7.2s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-06    s0       parse=true  bal=true  eval=true  pass=true  tok=3455  15.7s mtp=null reviews=0/0 examples=[nil] returned=false :code-lint-or-load
+T5  cedn-06    s1       parse=true  bal=true  eval=true  pass=true  tok=3455  15.7s mtp=null reviews=0/0 examples=[nil] returned=false :code-lint-or-load
+T5  cedn-06    s2       parse=true  bal=true  eval=true  pass=true  tok=6772  42.2s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5  cedn-06    s3       parse=true  bal=true  eval=true  pass=true  tok=4226  25.1s mtp=null reviews=0/0 examples=[nil] returned=false :no-valid-examples
+T5  cedn-07    s0       parse=true  bal=true  eval=true  pass=true  tok=3106  19.7s mtp=null reviews=0/0 examples=[nil] returned=false :no-valid-examples
+T5  cedn-07    s1       parse=true  bal=true  eval=true  pass=true  tok=1240  9.1s mtp=null reviews=1/1 examples=[1] returned=true 
+T5  cedn-07    s2       parse=true  bal=true  eval=true  pass=true  tok=1155  9.7s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-07    s3       parse=true  bal=true  eval=true  pass=true  tok=10031 67.6s mtp=null reviews=0/2 examples=[8 8 nil] returned=false :code-lint-or-load
+T5  cedn-08    s0       parse=true  bal=true  eval=true  pass=true  tok=3419  27.3s mtp=null reviews=1/2 examples=[20 20] returned=true 
+T5  cedn-08    s1       parse=true  bal=true  eval=true  pass=true  tok=1562  13.6s mtp=null reviews=1/1 examples=[19] returned=true 
+T5  cedn-08    s2       parse=true  bal=true  eval=true  pass=true  tok=1519  12.0s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-08    s3       parse=true  bal=true  eval=true  pass=true  tok=1573  12.9s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-09    s0       parse=true  bal=true  eval=true  pass=true  tok=1781  15.4s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-09    s1       parse=true  bal=true  eval=true  pass=true  tok=4746  38.4s mtp=null reviews=1/2 examples=[25 25] returned=true 
+T5  cedn-09    s2       parse=true  bal=true  eval=true  pass=true  tok=3342  23.0s mtp=null reviews=1/1 examples=[17] returned=true 
+T5  cedn-09    s3       parse=true  bal=true  eval=true  pass=true  tok=1754  14.5s mtp=null reviews=1/1 examples=[21] returned=true 
+T5  cedn-10    s0       parse=true  bal=true  eval=true  pass=true  tok=1527  11.9s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-10    s1       parse=true  bal=true  eval=true  pass=true  tok=1519  12.0s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-10    s2       parse=true  bal=true  eval=true  pass=true  tok=1358  10.2s mtp=null reviews=1/1 examples=[18] returned=true 
+T5  cedn-10    s3       parse=true  bal=true  eval=true  pass=true  tok=1523  11.3s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-11    s0       parse=true  bal=true  eval=true  pass=true  tok=5512  44.0s mtp=null reviews=0/3 examples=[20 20 23] returned=false :not-approved
+T5  cedn-11    s1       parse=true  bal=true  eval=true  pass=true  tok=4726  35.3s mtp=null reviews=0/3 examples=[18 20 20] returned=false :not-approved
+T5  cedn-11    s2       parse=true  bal=true  eval=true  pass=true  tok=5477  41.1s mtp=null reviews=0/3 examples=[19 19 21] returned=false :not-approved
+T5  cedn-11    s3       parse=true  bal=true  eval=true  pass=true  tok=6378  49.0s mtp=null reviews=0/3 examples=[25 23 23] returned=false :not-approved
+T5  cedn-14    s0       parse=true  bal=true  eval=true  pass=true  tok=4915  37.7s mtp=null reviews=0/3 examples=[3 4 4] returned=false :not-approved
+T5  cedn-14    s1       parse=true  bal=true  eval=true  pass=false tok=4865  38.9s mtp=null reviews=0/3 examples=[2 2 2] returned=false :not-approved
+T5  cedn-14    s2       parse=true  bal=true  eval=true  pass=true  tok=2000  17.3s mtp=null reviews=1/1 examples=[20] returned=true 
+T5  cedn-14    s3       parse=true  bal=true  eval=true  pass=true  tok=1581  13.0s mtp=null reviews=1/1 examples=[19] returned=true 
+T5  cedn-20    s0       parse=true  bal=true  eval=true  pass=true  tok=7185  55.4s mtp=null reviews=0/3 examples=[19 19 19] returned=false :not-approved
+T5  cedn-20    s1       parse=true  bal=true  eval=true  pass=true  tok=598   5.1s mtp=null reviews=1/1 examples=[16] returned=true 
+T5  cedn-20    s2       parse=true  bal=true  eval=true  pass=true  tok=4509  37.3s mtp=null reviews=0/3 examples=[20 21 21] returned=false :not-approved
+T5  cedn-20    s3       parse=true  bal=true  eval=true  pass=true  tok=3066  23.3s mtp=null reviews=1/3 examples=[19 19 20] returned=true 
+T5  uuid-04    s0       parse=true  bal=true  eval=true  pass=true  tok=6422  48.9s mtp=null reviews=0/3 examples=[14 15 15] returned=false :not-approved
+T5  uuid-04    s1       parse=true  bal=true  eval=true  pass=true  tok=5628  42.2s mtp=null reviews=0/3 examples=[14 14 15] returned=false :not-approved
+T5  uuid-04    s2       parse=true  bal=true  eval=true  pass=true  tok=17836 121.4s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5  uuid-04    s3       parse=true  bal=true  eval=true  pass=true  tok=1422  12.3s mtp=null reviews=1/1 examples=[11] returned=true 
+T5  uuid-06    s0       parse=true  bal=true  eval=true  pass=true  tok=1845  15.6s mtp=null reviews=1/1 examples=[16] returned=true 
+T5  uuid-06    s1       parse=true  bal=true  eval=true  pass=false tok=4582  33.7s mtp=null reviews=0/1 examples=[19 nil] returned=false :code-lint-or-load
+T5  uuid-06    s2       parse=true  bal=true  eval=true  pass=false tok=2494  14.8s mtp=null reviews=0/0 examples=[nil] returned=false :code-lint-or-load
+T5  uuid-06    s3       parse=true  bal=true  eval=true  pass=true  tok=1784  15.3s mtp=null reviews=1/1 examples=[7] returned=true 
+T5  uuid-07    s0       parse=true  bal=true  eval=true  pass=false tok=12187 91.9s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5  uuid-07    s1       parse=true  bal=true  eval=true  pass=true  tok=6114  41.0s mtp=null reviews=0/0 examples=[nil] returned=false :no-valid-examples
+T5  uuid-07    s2       parse=false bal=false eval=null  pass=null  tok=23783 163.0s mtp=null reviews=0/1 examples=[19 nil] returned=false :code-lint-or-load
+T5  uuid-07    s3       parse=null  bal=null  eval=null  pass=null  tok=null  0.0s mtp=null reviews=null/null examples=[] returned=null 
+T5D cedn-02    s0       parse=true  bal=true  eval=true  pass=true  tok=2221  21.9s mtp=null reviews=1/1 examples=[18] returned=true 
+T5D cedn-02    s1       parse=true  bal=true  eval=true  pass=true  tok=2011  16.6s mtp=null reviews=1/1 examples=[18] returned=true 
+T5D cedn-02    s2       parse=true  bal=true  eval=true  pass=true  tok=5161  36.5s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-02    s3       parse=true  bal=true  eval=true  pass=true  tok=4555  35.0s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-06    s0       parse=true  bal=true  eval=true  pass=true  tok=4483  27.7s mtp=null reviews=0/0 examples=[nil] returned=false :code-lint-or-load
+T5D cedn-06    s1       parse=true  bal=true  eval=true  pass=true  tok=6674  45.5s mtp=null reviews=1/1 examples=[3] returned=true 
+T5D cedn-06    s2       parse=true  bal=true  eval=true  pass=true  tok=4690  30.0s mtp=null reviews=0/0 examples=[nil] returned=false :code-lint-or-load
+T5D cedn-06    s3       parse=true  bal=true  eval=true  pass=true  tok=4363  28.9s mtp=null reviews=0/0 examples=[nil] returned=false :code-lint-or-load
+T5D cedn-07    s0       parse=true  bal=true  eval=true  pass=true  tok=6881  46.9s mtp=null reviews=0/0 examples=[nil] returned=false :no-valid-examples
+T5D cedn-07    s1       parse=true  bal=true  eval=true  pass=true  tok=8421  62.2s mtp=null reviews=1/2 examples=[20 20] returned=true 
+T5D cedn-07    s2       parse=true  bal=true  eval=true  pass=true  tok=4008  32.0s mtp=null reviews=1/1 examples=[18] returned=true 
+T5D cedn-07    s3       parse=true  bal=true  eval=true  pass=true  tok=6511  50.5s mtp=null reviews=1/1 examples=[3] returned=true 
+T5D cedn-08    s0       parse=true  bal=true  eval=true  pass=true  tok=7522  57.4s mtp=null reviews=1/2 examples=[20 20] returned=true 
+T5D cedn-08    s1       parse=true  bal=true  eval=true  pass=true  tok=3538  31.5s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-08    s2       parse=true  bal=true  eval=true  pass=true  tok=10199 71.5s mtp=null reviews=1/1 examples=[16] returned=true 
+T5D cedn-08    s3       parse=true  bal=true  eval=true  pass=true  tok=6643  56.1s mtp=null reviews=1/2 examples=[20 20] returned=true 
+T5D cedn-09    s0       parse=true  bal=true  eval=true  pass=true  tok=18165 147.7s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-09    s1       parse=true  bal=true  eval=true  pass=true  tok=2984  28.3s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-09    s2       parse=true  bal=true  eval=true  pass=true  tok=3968  35.4s mtp=null reviews=1/1 examples=[25] returned=true 
+T5D cedn-09    s3       parse=true  bal=true  eval=true  pass=true  tok=5360  42.3s mtp=null reviews=1/1 examples=[24] returned=true 
+T5D cedn-10    s0       parse=true  bal=true  eval=true  pass=true  tok=13782 102.0s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-10    s1       parse=true  bal=true  eval=true  pass=true  tok=7483  63.3s mtp=null reviews=1/1 examples=[18] returned=true 
+T5D cedn-10    s2       parse=true  bal=true  eval=true  pass=true  tok=8286  67.4s mtp=null reviews=0/3 examples=[17 20 20] returned=false :not-approved
+T5D cedn-10    s3       parse=true  bal=true  eval=true  pass=true  tok=8619  66.0s mtp=null reviews=1/1 examples=[18] returned=true 
+T5D cedn-11    s0       parse=true  bal=true  eval=true  pass=true  tok=25928 227.6s mtp=null reviews=0/3 examples=[20 20 22] returned=false :not-approved
+T5D cedn-11    s1       parse=true  bal=true  eval=true  pass=true  tok=22085 166.9s mtp=null reviews=0/3 examples=[17 20 20] returned=false :not-approved
+T5D cedn-11    s2       parse=true  bal=true  eval=true  pass=true  tok=2439  21.4s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-11    s3       parse=true  bal=true  eval=true  pass=true  tok=16877 133.6s mtp=null reviews=0/3 examples=[18 20 17] returned=false :not-approved
+T5D cedn-14    s0       parse=true  bal=true  eval=true  pass=true  tok=6910  52.9s mtp=null reviews=0/3 examples=[3 4 4] returned=false :not-approved
+T5D cedn-14    s1       parse=true  bal=true  eval=true  pass=true  tok=5829  46.2s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D cedn-14    s2       parse=true  bal=true  eval=true  pass=true  tok=6873  57.1s mtp=null reviews=1/3 examples=[25 25 25] returned=true 
+T5D cedn-14    s3       parse=true  bal=true  eval=true  pass=true  tok=8497  64.5s mtp=null reviews=0/3 examples=[25 25 25] returned=false :not-approved
+T5D cedn-20    s0       parse=true  bal=true  eval=true  pass=true  tok=5477  45.5s mtp=null reviews=0/3 examples=[19 19 19] returned=false :not-approved
+T5D cedn-20    s1       parse=true  bal=true  eval=true  pass=true  tok=6003  46.2s mtp=null reviews=0/3 examples=[18 19 19] returned=false :not-approved
+T5D cedn-20    s2       parse=true  bal=true  eval=true  pass=true  tok=6642  45.9s mtp=null reviews=1/2 examples=[18 18] returned=true 
+T5D cedn-20    s3       parse=true  bal=true  eval=true  pass=true  tok=2946  22.5s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D uuid-04    s0       parse=true  bal=true  eval=true  pass=true  tok=22806 173.6s mtp=null reviews=0/3 examples=[14 15 15] returned=false :not-approved
+T5D uuid-04    s1       parse=true  bal=true  eval=true  pass=true  tok=13346 109.0s mtp=null reviews=1/2 examples=[18 18] returned=true 
+T5D uuid-04    s2       parse=true  bal=true  eval=true  pass=true  tok=23760 175.0s mtp=null reviews=0/3 examples=[17 20 18] returned=false :not-approved
+T5D uuid-04    s3       parse=true  bal=true  eval=true  pass=true  tok=11412 75.9s mtp=null reviews=1/1 examples=[13] returned=true 
+T5D uuid-06    s0       parse=true  bal=true  eval=true  pass=true  tok=3098  25.8s mtp=null reviews=1/1 examples=[16] returned=true 
+T5D uuid-06    s1       parse=true  bal=true  eval=true  pass=true  tok=6992  58.9s mtp=null reviews=0/3 examples=[16 16 19] returned=false :not-approved
+T5D uuid-06    s2       parse=true  bal=true  eval=true  pass=true  tok=9345  73.3s mtp=null reviews=1/3 examples=[20 23 23] returned=true 
+T5D uuid-06    s3       parse=true  bal=true  eval=true  pass=true  tok=2166  20.1s mtp=null reviews=1/1 examples=[20] returned=true 
+T5D uuid-07    s0       parse=true  bal=true  eval=true  pass=false tok=28571 205.9s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5D uuid-07    s1       parse=true  bal=true  eval=true  pass=true  tok=22287 181.2s mtp=null reviews=0/3 examples=[19 20 20] returned=false :not-approved
+T5D uuid-07    s2       parse=true  bal=true  eval=true  pass=true  tok=35545 270.1s mtp=null reviews=1/3 examples=[20 21 21] returned=true 
+T5D uuid-07    s3       parse=null  bal=null  eval=null  pass=null  tok=null  0.0s mtp=null reviews=null/null examples=[] returned=null 
+T5P cedn-02    s0       parse=true  bal=true  eval=true  pass=true  tok=1030  10.9s mtp=null reviews=1/1 examples=[18] returned=true 
+T5P cedn-02    s1       parse=true  bal=true  eval=true  pass=true  tok=1026  9.8s mtp=null reviews=1/1 examples=[20] returned=true 
+T5P cedn-02    s2       parse=true  bal=true  eval=true  pass=true  tok=3974  34.4s mtp=null reviews=1/3 examples=[11 7 20] returned=true 
+T5P cedn-02    s3       parse=true  bal=true  eval=true  pass=true  tok=1617  14.0s mtp=null reviews=1/1 examples=[20] returned=true 
+T5P cedn-06    s0       parse=true  bal=true  eval=true  pass=true  tok=3455  20.2s mtp=null reviews=0/0 examples=[nil] returned=false :code-lint-or-load
+T5P cedn-06    s1       parse=true  bal=true  eval=true  pass=true  tok=10536 81.5s mtp=null reviews=0/3 examples=[20 20 21] returned=false :not-approved
+T5P cedn-06    s2       parse=true  bal=true  eval=true  pass=false tok=6420  56.0s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5P cedn-06    s3       parse=true  bal=true  eval=true  pass=true  tok=7212  53.3s mtp=null reviews=0/3 examples=[2 2 2] returned=false :not-approved
+T5P cedn-07    s0       parse=true  bal=true  eval=true  pass=true  tok=3106  22.0s mtp=null reviews=0/0 examples=[nil] returned=false :no-valid-examples
+T5P cedn-07    s1       parse=true  bal=true  eval=true  pass=true  tok=4556  39.3s mtp=null reviews=0/3 examples=[18 20 20] returned=false :not-approved
+T5P cedn-07    s2       parse=true  bal=true  eval=true  pass=true  tok=1206  11.0s mtp=null reviews=1/1 examples=[2] returned=true 
+T5P cedn-07    s3       parse=true  bal=true  eval=true  pass=true  tok=3742  25.6s mtp=null reviews=0/0 examples=[nil] returned=false :no-valid-examples
+T5P cedn-08    s0       parse=true  bal=true  eval=true  pass=true  tok=4971  43.3s mtp=null reviews=1/2 examples=[20 20] returned=true 
+T5P cedn-08    s1       parse=true  bal=true  eval=true  pass=true  tok=2060  18.2s mtp=null reviews=1/1 examples=[17] returned=true 
+T5P cedn-08    s2       parse=true  bal=true  eval=true  pass=true  tok=11606 85.3s mtp=null reviews=0/1 examples=[16 nil] returned=false :code-lint-or-load
+T5P cedn-08    s3       parse=true  bal=true  eval=true  pass=true  tok=8035  68.5s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5P cedn-09    s0       parse=true  bal=true  eval=true  pass=true  tok=6983  59.0s mtp=null reviews=0/3 examples=[20 21 21] returned=false :not-approved
+T5P cedn-09    s1       parse=true  bal=true  eval=true  pass=true  tok=2264  20.4s mtp=null reviews=1/1 examples=[25] returned=true 
+T5P cedn-09    s2       parse=true  bal=true  eval=true  pass=true  tok=5789  48.3s mtp=null reviews=1/2 examples=[22 22] returned=true 
+T5P cedn-09    s3       parse=true  bal=true  eval=true  pass=true  tok=2991  24.6s mtp=null reviews=1/1 examples=[23] returned=true 
+T5P cedn-10    s0       parse=true  bal=true  eval=true  pass=true  tok=7022  59.3s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5P cedn-10    s1       parse=true  bal=true  eval=true  pass=false tok=7457  64.8s mtp=null reviews=0/3 examples=[20 25 25] returned=false :not-approved
+T5P cedn-10    s2       parse=true  bal=true  eval=true  pass=true  tok=6474  51.2s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5P cedn-10    s3       parse=true  bal=true  eval=true  pass=false tok=5892  50.8s mtp=null reviews=1/3 examples=[17 20 22] returned=true 
+T5P cedn-11    s0       parse=true  bal=true  eval=true  pass=true  tok=6297  52.8s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5P cedn-11    s1       parse=true  bal=true  eval=true  pass=false tok=5901  53.2s mtp=null reviews=0/3 examples=[20 21 20] returned=false :not-approved
+T5P cedn-11    s2       parse=true  bal=true  eval=true  pass=true  tok=6315  57.4s mtp=null reviews=0/3 examples=[18 20 20] returned=false :not-approved
+T5P cedn-11    s3       parse=true  bal=true  eval=true  pass=true  tok=7679  70.2s mtp=null reviews=0/3 examples=[20 22 25] returned=false :not-approved
+T5P cedn-14    s0       parse=true  bal=true  eval=true  pass=true  tok=5266  46.0s mtp=null reviews=0/3 examples=[3 4 4] returned=false :not-approved
+T5P cedn-14    s1       parse=true  bal=true  eval=true  pass=false tok=5444  53.7s mtp=null reviews=0/3 examples=[20 21 20] returned=false :not-approved
+T5P cedn-14    s2       parse=true  bal=true  eval=true  pass=true  tok=1605  14.1s mtp=null reviews=1/1 examples=[1] returned=true 
+T5P cedn-14    s3       parse=true  bal=true  eval=true  pass=true  tok=6275  57.4s mtp=null reviews=0/3 examples=[20 25 25] returned=false :not-approved
+T5P cedn-20    s0       parse=true  bal=true  eval=true  pass=true  tok=5400  44.7s mtp=null reviews=1/3 examples=[19 19 21] returned=true 
+T5P cedn-20    s1       parse=true  bal=true  eval=true  pass=true  tok=1550  12.6s mtp=null reviews=1/2 examples=[20 20] returned=true 
+T5P cedn-20    s2       parse=true  bal=true  eval=true  pass=true  tok=1568  11.2s mtp=null reviews=0/0 examples=[nil] returned=false :no-valid-examples
+T5P cedn-20    s3       parse=true  bal=true  eval=true  pass=true  tok=1118  9.5s mtp=null reviews=1/1 examples=[18] returned=true 
+T5P uuid-04    s0       parse=true  bal=true  eval=true  pass=true  tok=7650  62.7s mtp=null reviews=0/3 examples=[14 15 15] returned=false :not-approved
+T5P uuid-04    s1       parse=true  bal=true  eval=true  pass=true  tok=9138  74.9s mtp=null reviews=0/3 examples=[16 17 19] returned=false :not-approved
+T5P uuid-04    s2       parse=true  bal=true  eval=true  pass=true  tok=6840  55.9s mtp=null reviews=0/3 examples=[14 14 14] returned=false :not-approved
+T5P uuid-04    s3       parse=true  bal=true  eval=true  pass=true  tok=2504  22.7s mtp=null reviews=1/1 examples=[19] returned=true 
+T5P uuid-06    s0       parse=true  bal=true  eval=true  pass=true  tok=7815  59.1s mtp=null reviews=0/3 examples=[16 16 16] returned=false :not-approved
+T5P uuid-06    s1       parse=true  bal=false eval=true  pass=true  tok=8740  70.2s mtp=null reviews=0/3 examples=[8 10 11] returned=false :not-approved
+T5P uuid-06    s2       parse=true  bal=true  eval=true  pass=true  tok=6115  54.1s mtp=null reviews=1/2 examples=[16 22] returned=true 
+T5P uuid-06    s3       parse=true  bal=true  eval=true  pass=true  tok=2273  20.4s mtp=null reviews=1/1 examples=[14] returned=true 
+T5P uuid-07    s0       parse=true  bal=true  eval=true  pass=false tok=9896  76.7s mtp=null reviews=0/3 examples=[20 20 20] returned=false :not-approved
+T5P uuid-07    s1       parse=true  bal=true  eval=true  pass=true  tok=10821 84.2s mtp=null reviews=0/3 examples=[18 18 18] returned=false :not-approved
+T5P uuid-07    s2       parse=true  bal=true  eval=true  pass=true  tok=11521 76.4s mtp=null reviews=0/3 examples=[7 12 12] returned=false :not-approved
+T5P uuid-07    s3       parse=true  bal=true  eval=true  pass=true  tok=14376 92.6s mtp=null reviews=0/3 examples=[19 19 19] returned=false :not-approved
