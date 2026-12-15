@@ -49,7 +49,9 @@
 (def gate-script (str root "/scripts/kondo-gate.clj"))
 (def gate-rounds 3)
 
-(defn run-swival [dir prompt s & [gate?]]
+(def reset-script (str root "/scripts/reset-filter.clj"))
+
+(defn run-swival [dir prompt s & [gate? reset-task]]
   (let [report (str dir "/../" (fs/file-name dir) "-swival-report.json")
         r (apply p/shell {:dir dir :out :string :err :string :continue true :timeout timeout-ms
                     :extra-env {"OPENAI_API_KEY" "local"}}
@@ -62,6 +64,7 @@
                    "--report" report
                    (concat (when gate? ["--reviewer" (str "bb " gate-script " swival")
                                         "--max-review-rounds" (str gate-rounds)])
+                           (when reset-task ["--llm-filter" (str "bb " reset-script " " dir " " (:file reset-task) " " (:var reset-task))])
                            [prompt]))
         rep (when (fs/exists? report) (try (json/parse-string (slurp report) true) (catch Exception _ nil)))]
     {:exit (:exit r) :stdout-tail (let [o (str (:out r))] (subs o (max 0 (- (count o) 1500))))
@@ -148,7 +151,7 @@
     {:content form :target-changed? (and form (not= form orig-form))
      :others-changed? others-changed? :git-status (str/trim (str stat))}))
 
-(defn go! [{:keys [agents tasks samples out prompt gate]}]
+(defn go! [{:keys [agents tasks samples out prompt gate reset]}]
   (let [ts (select-tasks (load-tasks) (some-> tasks (str/split #",")))
         as (str/split (or agents "swival,claude") #",")
         n (parse-long (or samples "1"))
@@ -158,19 +161,22 @@
                #{})]
     (doseq [a as t ts s (range (inc n)) :when (not (done [a (:id t) s]))]
       (let [gate? (= gate "true")
-            dir (scratch-repo t a s (not-empty (str/join "-" (remove nil? [prompt (when gate? "gate")]))))
+            reset? (= reset "true")
+            dir (scratch-repo t a s (not-empty (str/join "-" (remove nil? [prompt (when gate? "gate") (when reset? "reset")]))))
             prompt-text (task-prompt t prompt)
             t0 (System/currentTimeMillis)
-            res (try (case a "swival" (run-swival dir prompt-text s gate?) "claude" (run-claude dir prompt-text s gate?))
+            res (try (case a "swival" (run-swival dir prompt-text s gate? (when reset? t)) "claude" (run-claude dir prompt-text s gate?))
                      (catch Exception ex {:error (ex-message ex)}))
             wall (- (System/currentTimeMillis) t0)
             o (outcome t dir)
             gate-log (let [f (str dir "/.git/kondo-gate.log")]
                        (when (fs/exists? f) (mapv edn/read-string (remove str/blank? (str/split-lines (slurp f))))))
             hidden (when (:content o) (run-check t (:content o)))
-            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir :prompt-variant (or prompt "plain") :gate? gate?
+            rec (merge {:agent a :task (:id t) :sample s :model model :wall-ms wall :dir dir :prompt-variant (or prompt "plain") :gate? gate? :reset? reset?
                         :at (str (java.time.Instant/now))}
                        o res (when gate? {:gate-log gate-log})
+                       (when reset? {:reset-log (let [f (str dir "/.git/reset-filter.log")]
+                                                  (when (fs/exists? f) (mapv edn/read-string (remove str/blank? (str/split-lines (slurp f))))))})
                        {:check-pass? (boolean (:check-pass? hidden))})]
         (spit outf (str (pr-str rec) "\n") :append true)
         (println (format "%-7s %-8s s%d exit=%s %.0fs target-changed=%s others-changed=%s pass=%s"
