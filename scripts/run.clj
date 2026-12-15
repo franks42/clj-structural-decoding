@@ -35,7 +35,8 @@
 (def runs-file runs-file-default)
 (def work-dir (str (fs/temp-dir) "/cljdelim-work"))
 
-(def orig "Qwen4-35B-A3B-oQ6e-mtp")
+;; CLJDELIM_MODEL switches every variant to another served model (e.g. Inkling-2-Mini-oQ4e-mtp).
+(def orig (or (System/getenv "CLJDELIM_MODEL") "Qwen4-35B-A3B-oQ6e-mtp"))
 (def variants
   (array-map
    "A"  {:model orig}
@@ -330,7 +331,12 @@
          :copy-accepted (sum :copy-accepted) :copy-proposed (sum :copy-proposed)}))))
 
 (defn call-model [body]
-  (let [off (log-size)
+  (let [;; Inkling's template ignores enable_thinking; its "thinking off" is reasoning_effort "none"
+        body (cond-> body
+               (and (str/includes? (str (:model body)) "Inkling")
+                    (false? (get-in body [:chat_template_kwargs :enable_thinking])))
+               (assoc-in [:chat_template_kwargs :reasoning_effort] "none"))
+        off (log-size)
         t0 (System/currentTimeMillis)
         resp (http/post (:url @server) {:headers {"content-type" "application/json"}
                              :body (json/generate-string body)

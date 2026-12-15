@@ -465,6 +465,44 @@ clj-kondo errors).
 - Don't ask the reviewer to predict first. Its predictions are worse than the code, so it
   rejects correct work, and when it shares the coder's misreading, the agreement looks like proof.
 
+## Direct edit + clj-kondo loop (K), long forms
+
+Two findings from 2026-12-14:
+
+- **clj-kondo flags every wrong baseline edit.** In the strict-judge data for A (no new model
+  calls), all 16 wrong edits have new clj-kondo errors and none of the 32 correct ones do:
+  `cond requires even number of forms` (cedn-06), unresolved symbols (cedn-09), `Too many
+  arguments to if.` (uuid-04), `Expected: number, received: string.` (uuid-06), wrong arity and
+  an unmatched `(` (uuid-07).
+- **K, run on 8124** (`results/runs-k.edn`, `results/strict-k.edn`): A's prompt, then up to 2
+  rounds feeding back parse errors and new clj-kondo errors (latest attempt only, linted in the
+  real file). Returned only when clean. No tests, no suite, no reviewer.
+
+| variant | returned | false accepts | returned nothing, code was correct | strict overall | out tokens | wall s |
+| ------- | -------- | ------------- | ---------------------------------- | -------------- | ---------- | ------ |
+| A       | 48       | 16            | 0                                  | 32             | 693        | 2.8    |
+| K       | 40       | 0             | 0                                  | 40             | 1,027      | 5.4    |
+| T5D     | 30       | 0             | 12                                 | 42             | 9,424      | 72.9   |
+
+- **K returns more correct code than any other variant,** with no false accepts and no correct
+  code held back, at about 1.5× A's tokens and a ninth of T5D's.
+- 33 of 48 runs were clean first try, 6 needed one round, 9 used both. The repairs fixed uuid-04,
+  uuid-07, cedn-09 and cedn-11 cases.
+- The 8 abstains are all of cedn-06 (`cond` / ClojureScript) and all of uuid-06 (a string where a
+  number is expected): the model repeats the same mistake in both rounds.
+- T5D still writes slightly more correct code (42) and is the only variant that got uuid-06 right
+  (4/4); K got 0/4 there.
+- Caveat: this task set's failures happen to be the kind clj-kondo checks (arity, types,
+  unresolved symbols). A logic error that type-checks would pass K. Thermal heavy/throttled during
+  the run.
+
+### Conclusions (K)
+
+- The cheapest check is the strongest one here: a clj-kondo loop on the direct edit beats every
+  test-gated variant on returned correct code, at almost no cost.
+- A practical stack: K by default; escalate to T5D only when K abstains (cedn-06, uuid-06 here) or
+  the change is one clj-kondo cannot judge.
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -527,6 +565,9 @@ clj-kondo errors).
 - T5 next step: add repair rounds for example calls that error or don't show the behavior, and
   for the spec writer's T5D input list (valid in only 30 of 48 runs), then rerun T5D? ~150
   requests on 8124.
+- Agent harness comparison (Frank, 2026-12-14): run the same long-form tasks through Swival and
+  Claude Code (`claude -p` with `ANTHROPIC_BASE_URL` at 8124), both on Qwen4, in scratch repo
+  copies, judged by the strict judge? 12 tasks × 2 samples per agent; after the Inkling runs.
 - Options not tried yet (2026-12-14), for tests that check conformance to the requirements
   before, during or after coding. Which are worth a run?
   - **Properties instead of values:** the spec writer states requirements as properties
@@ -561,3 +602,6 @@ clj-kondo errors).
 - 2026-12-14: Built and ran T5 (code first, recorded behavior reviewed) with options 2 (T5D, old vs
   new on spec-writer inputs) and 3 (T5P, blind prediction). T5D best: 30 returned, 0 false
   accepts; T5P worse and had the only false accept.
+- 2026-12-14: Built and ran K (direct edit + clj-kondo loop): 40 returned, 0 false accepts, best
+  value of all variants. Next: the same setups (A, K, T5D) on Inkling-2-Mini, to see if the trend
+  holds for another model.
