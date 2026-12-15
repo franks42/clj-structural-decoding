@@ -671,6 +671,42 @@ the change added clj-kondo errors, sends them back and asks for a fix, up to 3 r
 - Memory pressure was at warning for 5 of 24 logged minutes, with no swap traffic; thermal heavy
   for 22 of 24 (`results/thermal-agent-gate.tsv`).
 
+### Swival with a history reset after a clean lint
+
+Run 2026-12-15 on 8124 (`results/runs-agent-reset.edn`, `results/strict-agent-reset.edn`): Swival
+with the kondo prompt plus `scripts/reset-filter.clj` as `--llm-filter`, 12 tasks × 2 samples.
+Before each model request the filter finds the last step where clj-kondo came back clean and
+replaces everything between the task and that step with one message: the target function as it is
+now in the file, the changed files, "clj-kondo reports no errors", and the latest test result
+(with "finish now" if no edit came after it). Frank's idea: once the repair is lint-clean, start
+over from the repaired code and drop the history of the repair cycle.
+
+| Swival setup         | correct (strict) | turn-cap exits | in tokens | of which uncached | out tokens | turns | file-read chars (all runs) | wall s |
+| -------------------- | ---------------- | -------------- | --------- | ----------------- | ---------- | ----- | -------------------------- | ------ |
+| kondo prompt         | 24               | 8              | 121,948   | 10,045            | 3,759      | 10.6  | 327,057                    | 43.0   |
+| kondo prompt + reset | 24               | 16             | 152,853   | 21,825            | 3,419      | 12.0  | 612,131                    | 45.5   |
+
+- **Same quality, higher cost.** Still 24 of 24 correct, but 25 % more input tokens, twice the
+  uncached tokens, and twice as many runs ending at the 14-turn cap.
+- **Resets fire often:** 23 of 24 runs reset, most of them 7–11 times, because Swival lints after
+  nearly every step. Each reset dropped about 11k characters from the request.
+- **The agent re-reads what the reset removed.** File-read output nearly doubled (327k → 612k
+  characters; 85 reads against 63). With the old reads gone, the model reads the file again to get
+  its bearings, so the context regrows and the saving is lost.
+- **Each reset also breaks the prefix cache** from the cut point on, so the server re-processes the
+  shortened history; that is the doubled uncached count.
+- **Output tokens fell slightly** (3,419 against 3,759), and pure model time was a bit lower
+  (32.7 s against 35.4 s), so the model didn't struggle with the summaries; it just took more turns.
+- **Lessons:**
+  - A reset only pays off if it happens once and the summary contains everything the agent
+    still needs, so it doesn't go back for it. Resetting on every clean lint is too often.
+  - The stale code in the history didn't hurt this model here (24 of 24 without the reset), so
+    there was no quality gain left to win on these tasks.
+  - Better places for a reset: once per run, when the agent moves from editing to verifying, and
+    with the surrounding code it read (not only the target function) in the summary. Or let the
+    agent decide, with Swival's own `snapshot` tool.
+- Thermal heavy for 18 of 19 logged minutes, memory normal (`results/thermal-agent-reset.tsv`).
+
 ## Limits
 
 - 31 tasks × 4 samples is small: differences of ±6 in 124 are within noise. Raw counts above.
@@ -744,6 +780,9 @@ the change added clj-kondo errors, sends them back and asks for a fix, up to 3 r
   Stop hook running clj-kondo. → Run 2026-12-15, see "With an enforced clj-kondo gate".
 - Combined prompt + gate, with a higher Swival turn cap (or gating on turn-cap exits too)? Would
   confirm the practical setup; 48 runs on 8124.
+- History reset after a clean lint (Frank, 2026-12-15). → Run 2026-12-15, see "Swival with a
+  history reset after a clean lint": same 24/24, but 25 % more input tokens. A one-time reset with
+  a richer summary would be the next variant, if worth it.
 - Options not tried yet (2026-12-14), for tests that check conformance to the requirements
   before, during or after coding. Which are worth a run?
   - **Properties instead of values:** the spec writer states requirements as properties
@@ -789,3 +828,5 @@ the change added clj-kondo errors, sends them back and asks for a fix, up to 3 r
   for both, against 22 and 21 without it; the instruction is the cheapest fix found so far.
 - 2026-12-15: Enforced clj-kondo gate on both agents (Frank): it fixed every lint error it saw;
   failures left are turn-cap exits that skip the gate, one logic error, and cedn-11 reverts.
+- 2026-12-15: Swival history reset after each clean lint (Frank's idea, run for learning): 24 of 24,
+  but the agent re-read the dropped files and used 25 % more input tokens; not worth it as built.
