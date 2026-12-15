@@ -570,7 +570,7 @@ Agent input tokens are mostly prompt-cache hits (89 % cached in the Swival run I
 
 - **Both agents beat the scripted direct edit (A) clearly** and match or beat K and T5D on
   correct code, at about 20 s per edit. They read the surrounding code and ran the tests
-  themselves: Swival ran `bb test:bb` in all 24 runs (clj-kondo in only 2).
+  themselves: Swival ran `bb test:bb` in all 24 runs (clj-kondo in only 1; first count said 2).
 - **Swival:** 22 of 24 correct. Both failures are cedn-06's ClojureScript `cond` bug, which passes
   the JVM tests and only clj-kondo catches; Swival didn't lint. 7 runs hit the 14-turn cap
   (exit 2), but the code was already right in all of them.
@@ -614,7 +614,7 @@ run `clj-kondo --lint <file>` and fix any errors it reports in your change."
 | Claude Code  | kondo  | 24               | 0               | 0               | 2,214      | 45,112    | 8.3   | 24.5   |
 
 - **Both agents get all 24 right**, the first setups in this project to do so on the long forms.
-  Swival ran clj-kondo in all 24 runs (2 before), and both cedn-06 `cond` failures are gone.
+  Swival ran clj-kondo in all 24 runs (1 before), and both cedn-06 `cond` failures are gone.
 - Claude Code's three plain-run failures are gone too, including the deliberate revert on cedn-11;
   with one run per sample that may be sampling luck rather than the instruction.
 - **Cost:** small for Claude Code (+7 % output tokens, +12 % wall time). Swival doubled its output
@@ -622,6 +622,54 @@ run `clj-kondo --lint <file>` and fix any errors it reports in your change."
   already right. Claude Code hit the cap twice (cedn-09 s1, uuid-07 s1), also with correct code.
 - Stray edits outside the target: 1 Swival (uuid-06 s1) and 2 Claude Code runs (2 and 2 before).
 - Thermal heavy for 26 of 28 logged minutes (`results/thermal-agent-kondo.tsv`); wall times rough.
+
+### With an enforced clj-kondo gate
+
+Run 2026-12-15 on 8124 (`results/runs-agent-gate.edn`, `results/strict-agent-gate.edn`): the same
+12 tasks × 2 samples, the **plain** prompt, and a gate that enforces the lint instead of asking for
+it. `scripts/kondo-gate.clj` lints every changed Clojure file against the starting commit and, if
+the change added clj-kondo errors, sends them back and asks for a fix, up to 3 rounds.
+
+- **Swival:** its built-in `--reviewer` option runs the gate after each answer (exit 1 = retry
+  with the gate's output as feedback; fresh turn budget per round).
+- **Claude Code:** a real Stop hook can't be used in this setup. `--bare` skips hooks, both from
+  `--settings` and from `--plugin-dir` (tested). Without `--bare` Claude Code sends its full
+  system prompt (~57k tokens against ~4k), and in two cedn-06 pilots Qwen4 then wandered to the
+  turn cap (317 s and 376 s, 27–32k output tokens; pilots kept as
+  `results/runs-agent-gate-pilot-*.edn`). So the harness plays the Stop hook: after a normal
+  finish it runs the same gate and, if it blocks, resumes the session with the errors (fresh turn
+  budget per round, like Swival). In normal interactive use a Stop hook would do the same.
+- As with a real Stop hook, a run that hits the turn cap never reaches the gate.
+
+| agent        | prompt         | correct (strict) | wrong code left | nothing changed | out tokens | in tokens | turns | wall s |
+| ------------ | -------------- | ---------------- | --------------- | --------------- | ---------- | --------- | ----- | ------ |
+| Swival       | plain          | 22               | 2               | 0               | 1,738      | 106,886   | 9.4   | 22.3   |
+| Swival       | kondo prompt   | 24               | 0               | 0               | 3,759      | 121,948   | 10.6  | 43.0   |
+| Swival       | plain + gate   | 20               | 2               | 2               | 2,223      | 125,425   | 10.6  | 28.0   |
+| Claude Code  | plain          | 21               | 1               | 2               | 2,077      | 38,910    | 7.3   | 21.9   |
+| Claude Code  | kondo prompt   | 24               | 0               | 0               | 2,214      | 45,112    | 8.3   | 24.5   |
+| Claude Code  | plain + gate   | 22               | 0               | 2               | 2,673      | 52,064    | 8.7   | 31.4   |
+
+- **The gate caught every lint error it saw.** It blocked 3 runs, all on cedn-06's ClojureScript
+  `cond` bug, and each was fixed in one round (Swival s0, Claude Code s0 and s1). Every other run
+  passed the gate on the first check.
+- **Swival's gap is the turn cap, not the gate.** 7 of its 24 runs hit the 14-turn cap (exit 2),
+  so its reviewer never ran. One of them, cedn-06 s1, left the `cond` bug in. The other Swival
+  failures aren't lint errors: cedn-10 s1 is a logic error that lints clean, and cedn-02 s1 (turn
+  cap) and cedn-11 s0 ended without changing the target.
+- **Claude Code's 2 failures are both cedn-11, reverted on purpose** after the change broke 110
+  ECMA-262 reference tests, the same judgment call as in the plain run. A lint gate can't and
+  shouldn't override that.
+- **Prompt vs gate:** the prompt sentence did better here (24 and 24 against 20 and 22), but
+  the gated run's failures are mostly not lint errors, so the difference is largely sampling
+  across the turn cap and cedn-11, with 2 samples per task. The prompt also helps before the
+  finish line: Swival lints during its turns, so the turn cap doesn't cut its check.
+- **Practical path:** use both. The prompt sentence makes the agent lint as it works; the gate
+  (Swival `--reviewer`, Claude Code Stop hook) guarantees nothing with new clj-kondo errors is
+  accepted when the agent finishes. Raising Swival's turn cap, or gating on exit too, would close
+  the turn-cap gap.
+- Memory pressure was at warning for 5 of 24 logged minutes, with no swap traffic; thermal heavy
+  for 22 of 24 (`results/thermal-agent-gate.tsv`).
 
 ## Limits
 
@@ -692,6 +740,10 @@ run `clj-kondo --lint <file>` and fix any errors it reports in your change."
 - Agents next step: rerun both agents with one added instruction ("run clj-kondo on the file
   before you finish"), to see if it removes their remaining wrong edits? 48 runs on 8124.
   → Run 2026-12-15, see "With a clj-kondo instruction": 24 of 24 for both agents.
+- Enforced gate instead of the prompt (Frank, 2026-12-15): Swival `--reviewer` and a Claude Code
+  Stop hook running clj-kondo. → Run 2026-12-15, see "With an enforced clj-kondo gate".
+- Combined prompt + gate, with a higher Swival turn cap (or gating on turn-cap exits too)? Would
+  confirm the practical setup; 48 runs on 8124.
 - Options not tried yet (2026-12-14), for tests that check conformance to the requirements
   before, during or after coding. Which are worth a run?
   - **Properties instead of values:** the spec writer states requirements as properties
@@ -735,3 +787,5 @@ run `clj-kondo --lint <file>` and fix any errors it reports in your change."
   A and 20 for K on the same samples.
 - 2026-12-15: Reran both agents with "run clj-kondo before you finish" (Frank): 24 of 24 correct
   for both, against 22 and 21 without it; the instruction is the cheapest fix found so far.
+- 2026-12-15: Enforced clj-kondo gate on both agents (Frank): it fixed every lint error it saw;
+  failures left are turn-cap exits that skip the gate, one logic error, and cedn-11 reverts.
