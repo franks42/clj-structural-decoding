@@ -4,4 +4,5 @@ Experiments on making a small local LLM edit Clojure more reliably by changing h
 structural delimiters are tokenized and decoded (single-delimiter tokens, condensed
 formatting, grammar-constrained decoding) on oMLX.
 
-Start with [HANDOFF.md](HANDOFF.md).
+Current state: [STATUS.md](STATUS.md). Original design: [HANDOFF.md](HANDOFF.md).
+All results: [results/report.md](results/report.md).

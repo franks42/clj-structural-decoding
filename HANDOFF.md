@@ -2,7 +2,7 @@
 
 For: Claude Code on Frank's MacBook Pro M5 Max (128 GB)
 Written: 2026-12-13, from a claude.ai research session
-Status: experiment design + scripts; nothing has been run on the Mac yet
+Status: ~~experiment design + scripts; nothing has been run on the Mac yet~~ run; see [STATUS.md](STATUS.md) and results/report.md
 
 ## 1. Goal
 
